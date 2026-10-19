@@ -2,11 +2,11 @@
 // All data lives on-device in localStorage; this cache only makes the
 // app itself load without a network connection after the first visit.
 //
-// v3: the app is a single inlined index.html (no external JS/CSS assets),
+// v4: the app is a single inlined index.html (no external JS/CSS assets),
 // so there is nothing fingerprinted to go stale. Navigations are
 // network-first so a new deploy reaches the user on the next visit;
 // everything else is cache-first with network fallback.
-const CACHE = "raiders-vb-v3";
+const CACHE = "raiders-vb-v4";
 const SCOPE = "/stadium-slugger-cage/volleyball";
 const APP_SHELL = [
   `${SCOPE}/`,
