@@ -1,0 +1,539 @@
+/* Fresh Cleaning Service — web build local API.
+ *
+ * The desktop app runs a local Node server and the UI talks to it over
+ * tRPC at /api/trpc (superjson transformer). This script replaces that
+ * server on the web build: it intercepts the app's /api/trpc fetches and
+ * answers them from an on-device store in localStorage, porting the
+ * desktop server's data layer (same record shapes, defaults, sorting,
+ * income math, and recurring-appointment logic).
+ *
+ * Single user, exactly like the desktop's LOCAL_NO_AUTH mode: the one
+ * local admin user owns every record. Data never leaves this device.
+ */
+(function () {
+  "use strict";
+
+  var LS_KEY = "freshCleaning.web.data.v1";
+  // Desktop allows 7 MB receipts stored on disk. The web build stores
+  // receipts on-device as data URLs inside localStorage, so the cap is
+  // smaller; the error message says so plainly.
+  var RECEIPT_MAX_BYTES = 1536 * 1024;
+  var RECEIPT_ALLOWED_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
+
+  // ---------------------------------------------------------------- store
+  function emptyData() {
+    return { users: [], clients: [], appointments: [], expenses: [] };
+  }
+  function reviveDate(item) {
+    if (item !== null && typeof item === "object") return revive(item);
+    var parsed = new Date(String(item));
+    return isNaN(parsed.getTime()) ? item : parsed;
+  }
+  function revive(value) {
+    if (!value || typeof value !== "object") return value;
+    if (Array.isArray(value)) return value.map(revive);
+    var result = {};
+    for (var key of Object.keys(value)) {
+      result[key] =
+        key.endsWith("At") || key === "appointmentDate" || key === "expenseDate"
+          ? reviveDate(value[key])
+          : revive(value[key]);
+    }
+    return result;
+  }
+  function loadData() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (!raw) return emptyData();
+      return Object.assign(emptyData(), revive(JSON.parse(raw)));
+    } catch (e) {
+      return emptyData();
+    }
+  }
+  function saveData(data) {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(data));
+    } catch (e) {
+      throw new Error("Could not save on this device (storage full). Delete a receipt or old records and try again.");
+    }
+  }
+  function copy(value) {
+    return revive(JSON.parse(JSON.stringify(value)));
+  }
+  function now() {
+    return new Date();
+  }
+  function nextId(rows) {
+    return rows.reduce(function (highest, row) { return Math.max(highest, Number(row.id) || 0); }, 0) + 1;
+  }
+  function owned(row, userId) {
+    return Number(row.userId) === Number(userId);
+  }
+  function ensureUser(data) {
+    var user = data.users.find(function (u) { return u.openId === "local_user_admin"; });
+    if (!user) {
+      user = {
+        id: nextId(data.users),
+        openId: "local_user_admin",
+        name: "Local Admin",
+        email: "admin@local.domain",
+        loginMethod: "local",
+        role: "admin",
+        defaultMileageRate: "0.70",
+        createdAt: now(),
+        updatedAt: now(),
+        lastSignedIn: now(),
+      };
+      data.users.push(user);
+      saveData(data);
+    }
+    return user;
+  }
+  function currentUserId() {
+    return ensureUser(loadData()).id;
+  }
+
+  // ------------------------------------------------------- data layer
+  // Ported from the desktop server bundle (dist/index.cjs).
+  function getClientsByUserId(userId) {
+    return loadData().clients
+      .filter(function (row) { return owned(row, userId); })
+      .sort(function (a, b) { return a.name.localeCompare(b.name); })
+      .map(copy);
+  }
+  function createClient(input) {
+    var data = loadData();
+    var row = Object.assign({}, input, {
+      roundtripMiles: input.roundtripMiles != null ? input.roundtripMiles : null,
+      travelNotes: input.travelNotes != null ? input.travelNotes : null,
+      id: nextId(data.clients),
+      defaultRate: input.defaultRate != null ? input.defaultRate : "150.00",
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    data.clients.push(row);
+    saveData(data);
+    return copy(row);
+  }
+  function updateClient(userId, id, changes) {
+    var data = loadData();
+    var row = data.clients.find(function (item) { return Number(item.id) === Number(id) && owned(item, userId); });
+    if (!row) throw new Error("Client not found");
+    var applied = Object.assign({}, changes);
+    if (applied.roundtripMiles !== undefined) applied.roundtripMiles = applied.roundtripMiles != null ? applied.roundtripMiles : null;
+    if (applied.travelNotes !== undefined) applied.travelNotes = applied.travelNotes != null ? applied.travelNotes : null;
+    Object.assign(row, applied, { updatedAt: now() });
+    saveData(data);
+    return copy(row);
+  }
+  function deleteClient(userId, id) {
+    var data = loadData();
+    data.clients = data.clients.filter(function (row) { return !(Number(row.id) === Number(id) && owned(row, userId)); });
+    saveData(data);
+    return { success: true };
+  }
+  function getAppointmentsByUserId(userId) {
+    var data = loadData();
+    return data.appointments
+      .filter(function (row) { return owned(row, userId); })
+      .sort(function (a, b) { return new Date(b.appointmentDate).getTime() - new Date(a.appointmentDate).getTime(); })
+      .map(function (row) {
+        var client = data.clients.find(function (c) { return Number(c.id) === Number(row.clientId); });
+        return Object.assign(copy(row), {
+          clientName: client ? client.name : undefined,
+          clientAddress: client ? client.address : undefined,
+        });
+      });
+  }
+  function createAppointment(input) {
+    var data = loadData();
+    var row = Object.assign({}, input, {
+      id: nextId(data.appointments),
+      durationHours: input.durationHours != null ? input.durationHours : "3.0",
+      amount: input.amount != null ? input.amount : "150.00",
+      status: input.status != null ? input.status : "pending",
+      paymentStatus: input.paymentStatus != null ? input.paymentStatus : "unpaid",
+      serviceNotes: input.serviceNotes != null ? input.serviceNotes : null,
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    data.appointments.push(row);
+    saveData(data);
+    return copy(row);
+  }
+  function updateAppointment(userId, id, changes) {
+    var data = loadData();
+    var row = data.appointments.find(function (item) { return Number(item.id) === Number(id) && owned(item, userId); });
+    if (!row) throw new Error("Appointment not found");
+    Object.assign(row, changes, { updatedAt: now() });
+    saveData(data);
+    return copy(row);
+  }
+  function deleteAppointment(userId, id) {
+    var data = loadData();
+    data.appointments = data.appointments.filter(function (row) { return !(Number(row.id) === Number(id) && owned(row, userId)); });
+    saveData(data);
+    return { success: true };
+  }
+  function buildRecurringDates(startDate, frequency, count) {
+    var dates = [];
+    var current = new Date(startDate);
+    var anchorDay = current.getDate();
+    var anchorIsMonthEnd = anchorDay === new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
+    for (var i = 0; i < count; i++) {
+      dates.push(new Date(current));
+      if (frequency === "biweekly") {
+        current.setDate(current.getDate() + 14);
+      } else {
+        current.setDate(1);
+        current.setMonth(current.getMonth() + 1);
+        var lastDay = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
+        current.setDate(anchorIsMonthEnd ? lastDay : Math.min(anchorDay, lastDay));
+      }
+    }
+    return dates;
+  }
+  function createRecurring(userId, input) {
+    var existing = getAppointmentsByUserId(userId);
+    var existingKeys = new Set(
+      existing
+        .filter(function (a) { return a.clientId === input.clientId; })
+        .map(function (a) { return a.clientId + ":" + new Date(a.appointmentDate).getTime(); })
+    );
+    var dates = buildRecurringDates(input.startDate, input.frequency, input.count)
+      .filter(function (d) { return !existingKeys.has(input.clientId + ":" + d.getTime()); });
+    var created = 0;
+    for (var apptDate of dates) {
+      createAppointment({
+        userId: userId,
+        clientId: input.clientId,
+        appointmentDate: apptDate,
+        durationHours: input.durationHours,
+        amount: input.amount,
+        status: "pending",
+        paymentStatus: "unpaid",
+        serviceNotes: input.serviceNotes != null ? input.serviceNotes : null,
+      });
+      created++;
+    }
+    return { success: true, count: created, skippedDuplicates: input.count - created };
+  }
+  function getExpensesByUserId(userId) {
+    return loadData().expenses
+      .filter(function (row) { return owned(row, userId); })
+      .sort(function (a, b) { return new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime(); })
+      .map(copy);
+  }
+  function createExpense(input) {
+    var data = loadData();
+    var row = Object.assign({}, input, {
+      id: nextId(data.expenses),
+      createdAt: now(),
+      updatedAt: now(),
+      notes: input.notes != null ? input.notes : null,
+      receiptUrl: input.receiptUrl != null ? input.receiptUrl : null,
+    });
+    data.expenses.push(row);
+    saveData(data);
+    return copy(row);
+  }
+  function updateExpense(userId, id, changes) {
+    var data = loadData();
+    var row = data.expenses.find(function (item) { return Number(item.id) === Number(id) && owned(item, userId); });
+    if (!row) throw new Error("Expense not found");
+    Object.assign(row, changes, { updatedAt: now() });
+    saveData(data);
+    return copy(row);
+  }
+  function deleteExpense(userId, id) {
+    var data = loadData();
+    data.expenses = data.expenses.filter(function (row) { return !(Number(row.id) === Number(id) && owned(row, userId)); });
+    saveData(data);
+    return { success: true };
+  }
+  function clearAllUserData(userId) {
+    var data = loadData();
+    data.appointments = data.appointments.filter(function (row) { return !owned(row, userId); });
+    data.expenses = data.expenses.filter(function (row) { return !owned(row, userId); });
+    data.clients = data.clients.filter(function (row) { return !owned(row, userId); });
+    saveData(data);
+    return { success: true };
+  }
+  function getIncomeSummaryByUserId(userId) {
+    var data = loadData();
+    var appointments = data.appointments.filter(function (row) { return owned(row, userId); });
+    var expenses = data.expenses.filter(function (row) { return owned(row, userId); });
+    var nowDate = new Date();
+    var year = nowDate.getUTCFullYear();
+    var month = nowDate.getUTCMonth();
+    var day = nowDate.getUTCDate();
+    var mondayOffset = (nowDate.getUTCDay() + 6) % 7;
+    var weekStart = new Date(Date.UTC(year, month, day - mondayOffset));
+    var weekEnd = new Date(weekStart);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+    var monthly = new Map();
+    var categories = new Map();
+    var totalEarnings = 0, weekEarnings = 0, monthEarnings = 0, yearEarnings = 0, unpaidBalance = 0;
+    var totalExpenses = 0, weekExpenses = 0, monthExpenses = 0, yearExpenses = 0;
+    for (var row of appointments) {
+      var amount = Number(row.amount != null ? row.amount : 0);
+      var date = new Date(row.appointmentDate);
+      if (row.status === "completed") {
+        totalEarnings += amount;
+        if (date >= weekStart && date < weekEnd) weekEarnings += amount;
+        if (date.getUTCFullYear() === year && date.getUTCMonth() === month) monthEarnings += amount;
+        if (date.getUTCFullYear() === year) yearEarnings += amount;
+        var key = date.getUTCFullYear() + "-" + String(date.getUTCMonth() + 1).padStart(2, "0");
+        monthly.set(key, (monthly.get(key) || 0) + amount);
+      }
+      if (row.paymentStatus === "unpaid" && row.status !== "cancelled") unpaidBalance += amount;
+    }
+    for (var exp of expenses) {
+      var eAmount = Number(exp.amount != null ? exp.amount : 0);
+      var eDate = new Date(exp.expenseDate);
+      totalExpenses += eAmount;
+      categories.set(exp.category, (categories.get(exp.category) || 0) + eAmount);
+      if (eDate >= weekStart && eDate < weekEnd) weekExpenses += eAmount;
+      if (eDate.getUTCFullYear() === year && eDate.getUTCMonth() === month) monthExpenses += eAmount;
+      if (eDate.getUTCFullYear() === year) yearExpenses += eAmount;
+    }
+    var money = function (value) { return value.toFixed(2); };
+    return {
+      totalEarnings: money(totalEarnings),
+      weekEarnings: money(weekEarnings),
+      monthEarnings: money(monthEarnings),
+      yearEarnings: money(yearEarnings),
+      unpaidBalance: money(unpaidBalance),
+      totalExpenses: money(totalExpenses),
+      weekExpenses: money(weekExpenses),
+      monthExpenses: money(monthExpenses),
+      yearExpenses: money(yearExpenses),
+      netProfit: money(totalEarnings - totalExpenses),
+      monthlyBreakdown: Array.from(monthly.entries())
+        .sort(function (a, b) { return a[0].localeCompare(b[0]); })
+        .slice(-12)
+        .map(function (entry) { return { month: entry[0], amount: money(entry[1]) }; }),
+      categoryBreakdown: Array.from(categories.entries()).map(function (entry) {
+        return { category: entry[0], amount: money(entry[1]) };
+      }),
+    };
+  }
+  function updateMileageRate(userId, defaultMileageRate) {
+    var data = loadData();
+    var user = data.users.find(function (row) { return Number(row.id) === Number(userId); });
+    if (!user) throw new Error("User not found");
+    user.defaultMileageRate = defaultMileageRate;
+    user.updatedAt = now();
+    saveData(data);
+    return copy(user);
+  }
+  function uploadReceipt(input) {
+    if (RECEIPT_ALLOWED_TYPES.indexOf(input.contentType) === -1) {
+      throw new Error('Unsupported receipt file type "' + input.contentType + '". Allowed: PNG, JPEG, GIF, WebP, PDF.');
+    }
+    var b64 = String(input.base64Data || "");
+    if (!b64) throw new Error("Receipt file is empty.");
+    var padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+    var bytes = Math.floor((b64.length * 3) / 4) - padding;
+    if (bytes > RECEIPT_MAX_BYTES) {
+      throw new Error(
+        "Receipt is " + (bytes / 1048576).toFixed(1) +
+        " MB; the web version stores receipts on this device, so the maximum is 1.5 MB. The desktop app takes up to 7 MB."
+      );
+    }
+    return { url: "data:" + input.contentType + ";base64," + b64 };
+  }
+
+  // ------------------------------------------------------------- router
+  var procedures = {
+    "system.health": function () { return { ok: true }; },
+    // No notification service exists on-device; report not delivered,
+    // like the desktop build does when its notify call fails.
+    "system.notifyOwner": function () { return { success: false }; },
+    "auth.me": function () { return copy(ensureUser(loadData())); },
+    "auth.logout": function () { return { success: true }; },
+    "cleaning.clients.list": function () { return getClientsByUserId(currentUserId()); },
+    "cleaning.clients.create": function (input) {
+      return createClient(Object.assign({}, input, { userId: currentUserId() }));
+    },
+    "cleaning.clients.update": function (input) {
+      var rest = Object.assign({}, input); var id = rest.id; delete rest.id;
+      return updateClient(currentUserId(), id, rest);
+    },
+    "cleaning.clients.delete": function (input) { return deleteClient(currentUserId(), input.id); },
+    "cleaning.appointments.list": function () { return getAppointmentsByUserId(currentUserId()); },
+    "cleaning.appointments.create": function (input) {
+      return createAppointment(Object.assign({}, input, { userId: currentUserId() }));
+    },
+    "cleaning.appointments.update": function (input) {
+      var rest = Object.assign({}, input); var id = rest.id; delete rest.id;
+      return updateAppointment(currentUserId(), id, rest);
+    },
+    "cleaning.appointments.delete": function (input) { return deleteAppointment(currentUserId(), input.id); },
+    "cleaning.appointments.createRecurring": function (input) { return createRecurring(currentUserId(), input); },
+    "cleaning.income.summary": function () { return getIncomeSummaryByUserId(currentUserId()); },
+    "cleaning.clearAll": function () { return clearAllUserData(currentUserId()); },
+    "cleaning.expenses.list": function () { return getExpensesByUserId(currentUserId()); },
+    "cleaning.expenses.create": function (input) {
+      return createExpense(Object.assign({}, input, { userId: currentUserId() }));
+    },
+    "cleaning.expenses.update": function (input) {
+      var rest = Object.assign({}, input); var id = rest.id; delete rest.id;
+      return updateExpense(currentUserId(), id, rest);
+    },
+    "cleaning.expenses.delete": function (input) { return deleteExpense(currentUserId(), input.id); },
+    "cleaning.settings.updateMileageRate": function (input) {
+      return updateMileageRate(currentUserId(), input.defaultMileageRate);
+    },
+    "cleaning.uploadReceipt": function (input) { return uploadReceipt(input); },
+  };
+
+  // ------------------------------------------------- superjson (subset)
+  // The app uses superjson as its tRPC transformer. This covers the value
+  // types this app moves: plain JSON, Date, and undefined.
+  function sjSerialize(value) {
+    var values = {};
+    function walk(v, path) {
+      if (v instanceof Date) {
+        values[path.join(".")] = ["Date"];
+        return v.toISOString();
+      }
+      if (v === undefined) {
+        values[path.join(".")] = ["undefined"];
+        return null;
+      }
+      if (Array.isArray(v)) return v.map(function (x, i) { return walk(x, path.concat(i)); });
+      if (v && typeof v === "object") {
+        var out = {};
+        for (var k of Object.keys(v)) out[k] = walk(v[k], path.concat(k));
+        return out;
+      }
+      return v;
+    }
+    var json = walk(value, []);
+    var out = { json: json };
+    if ("" in values) {
+      // Root itself is a special value: superjson uses the array form.
+      var rootTypes = values[""];
+      delete values[""];
+      out.meta = { values: Object.keys(values).length ? [rootTypes[0], values] : rootTypes };
+    } else if (Object.keys(values).length) {
+      out.meta = { values: values };
+    }
+    return out;
+  }
+  function sjDeserialize(payload) {
+    if (!payload || typeof payload !== "object" || !("json" in payload)) return undefined;
+    var result = payload.json;
+    var values = payload.meta && payload.meta.values;
+    function applyType(v, type) {
+      return type === "Date" ? new Date(v) : type === "undefined" ? undefined : v;
+    }
+    function applyMap(map) {
+      for (var path of Object.keys(map)) {
+        var type = map[path][0];
+        if (path === "") {
+          result = applyType(result, type);
+          continue;
+        }
+        var parts = path.split(".");
+        var parent = result;
+        for (var i = 0; i < parts.length - 1; i++) parent = parent[parts[i]];
+        parent[parts[parts.length - 1]] = applyType(parent[parts[parts.length - 1]], type);
+      }
+    }
+    if (Array.isArray(values)) {
+      // Root-level annotation: ["undefined"], ["Date"], or [type, childMap].
+      result = applyType(result, values[0]);
+      if (values[1] && typeof values[1] === "object") applyMap(values[1]);
+    } else if (values) {
+      applyMap(values);
+    }
+    return result;
+  }
+
+  // -------------------------------------------------------- tRPC wire
+  function dispatch(url, method, bodyText) {
+    var match = url.pathname.match(/\/api\/trpc\/(.+)$/);
+    var paths = decodeURIComponent(match[1]).split(",");
+    var isBatch = url.searchParams.get("batch") === "1";
+    var inputs = {};
+    try {
+      if (method === "GET") {
+        var raw = url.searchParams.get("input");
+        if (raw) inputs = JSON.parse(raw);
+      } else if (bodyText) {
+        inputs = JSON.parse(bodyText);
+      }
+    } catch (e) {
+      inputs = {};
+    }
+    var results = paths.map(function (path, i) {
+      var input = sjDeserialize(isBatch ? inputs[String(i)] : inputs);
+      var fn = procedures[path];
+      if (!fn) {
+        return {
+          error: sjSerialize({
+            message: 'No procedure found on path "' + path + '"',
+            code: -32004,
+            data: { code: "NOT_FOUND", httpStatus: 404, path: path },
+          }),
+        };
+      }
+      try {
+        return { result: { data: sjSerialize(fn(input || {})) } };
+      } catch (e) {
+        return {
+          error: sjSerialize({
+            message: e && e.message ? e.message : "Unknown error",
+            code: -32603,
+            data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500, path: path },
+          }),
+        };
+      }
+    });
+    return isBatch ? results : results[0];
+  }
+
+  // ------------------------------------------------------------ fetch
+  var originalFetch =
+    typeof window.fetch === "function"
+      ? window.fetch.bind(window)
+      : function () { return Promise.reject(new Error("fetch is not available in this browser")); };
+  window.fetch = function (input, init) {
+    var urlStr = typeof input === "string" ? input : input && input.url ? input.url : String(input);
+    var url;
+    try {
+      url = new URL(urlStr, window.location.href);
+    } catch (e) {
+      return originalFetch(input, init);
+    }
+    if (url.origin !== window.location.origin || url.pathname.indexOf("/api/trpc") === -1) {
+      return originalFetch(input, init);
+    }
+    var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+    var bodyPromise;
+    if (init && typeof init.body === "string") {
+      bodyPromise = Promise.resolve(init.body);
+    } else if (input && typeof input.clone === "function" && method !== "GET") {
+      bodyPromise = input.clone().text().catch(function () { return null; });
+    } else {
+      bodyPromise = Promise.resolve(null);
+    }
+    return bodyPromise.then(function (bodyText) {
+      var payload = dispatch(url, method, bodyText);
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+  };
+
+  // Make sure the local admin user exists from the first load, like the
+  // desktop server auto-provisions it on the first request.
+  try {
+    ensureUser(loadData());
+  } catch (e) {
+    /* storage unavailable (private mode): app still renders, saves fail loudly */
+  }
+})();
