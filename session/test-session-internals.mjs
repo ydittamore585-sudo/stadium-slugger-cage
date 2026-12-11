@@ -456,5 +456,110 @@ function synthTrail(sb, opts) {
     dlBlock.indexOf('location.replace(location.pathname + "?fresh=" + Date.now())') >= 0);
 })();
 
+// ---- 7. Honest camera-live + feed watchdog (2026-12-10) ----
+// Yancy's Dec 10 export said cameraLive true with 0 detections: the page
+// had been handed the "GoPro Webcam" virtual camera, which serves its
+// splash screen as a track with metadata but sends no frames. cameraLive
+// must never say live without frames actually flowing.
+(function () {
+  var parts = [
+    extractVar("feedWatch"),
+    extractVar("FEED_FROZEN_MS"),
+    extractFn("cameraLive"),
+    extractFn("feedWatchdogTick"),
+    extractFn("refreshStatusText"),
+    extractFn("refreshCameraUI"),
+    extractFn("updateFeedBanner")
+  ];
+  var sb = {};
+  vm.createContext(sb);
+  vm.runInContext(parts.join("\n"), sb);
+  // Stubs: a healthy playing 1280x720 stream with a live, unmuted track.
+  run(sb, "video = { srcObject: {}, readyState: 4, paused: false, videoWidth: 1280," +
+    " play: function () { return { catch: function () {} }; } };");
+  run(sb, "state = { recording: false, swingCount: 0," +
+    " stream: { getVideoTracks: function () { return [{ readyState: 'live', muted: false }]; } } };");
+  run(sb, "statusEl = { textContent: '', className: '' };");
+  run(sb, "feedBannerEl = { textContent: '', classList: { _toggles: []," +
+    " toggle: function (c, force) { this._toggles.push([c, force]); } } };");
+  run(sb, "document = { getElementById: function () { return null; } };");
+
+  check("cameraLive true on a healthy playing stream",
+    run(sb, "cameraLive();") === true);
+  run(sb, "video.paused = true;");
+  check("cameraLive false when the video element is paused",
+    run(sb, "cameraLive();") === false);
+  run(sb, "video.paused = false;");
+  run(sb, "state.stream = { getVideoTracks: function () { return [{ readyState: 'live', muted: true }]; } };");
+  check("cameraLive false when the track is muted (silent placeholder)",
+    run(sb, "cameraLive();") === false);
+  run(sb, "state.stream = { getVideoTracks: function () { return [{ readyState: 'ended', muted: false }]; } };");
+  check("cameraLive false when the track ended",
+    run(sb, "cameraLive();") === false);
+  run(sb, "state.stream = { getVideoTracks: function () { return [{ readyState: 'live', muted: false }]; } };");
+  run(sb, "video.srcObject = null;");
+  check("cameraLive false with no stream attached",
+    run(sb, "cameraLive();") === false);
+  run(sb, "video.srcObject = {}; video.videoWidth = 0;");
+  check("cameraLive false with zero video width",
+    run(sb, "cameraLive();") === false);
+  run(sb, "video.videoWidth = 1280; feedWatch.frozen = true;");
+  check("cameraLive false while the watchdog flags the feed frozen",
+    run(sb, "cameraLive();") === false);
+  run(sb, "feedWatch.frozen = false;");
+
+  // Watchdog: changing pixels = flowing; identical pixels for >3 s = frozen.
+  check("watchdog: changing hash is not frozen",
+    run(sb, "feedWatchdogTick(100, 1000);") === false);
+  check("watchdog: same hash inside the window is not frozen yet",
+    run(sb, "feedWatchdogTick(100, 2000);") === false);
+  check("watchdog: same hash past 3 s flags frozen (GoPro splash case)",
+    run(sb, "feedWatchdogTick(100, 4001);") === true);
+  check("watchdog: frozen sticks on further identical frames",
+    run(sb, "feedWatchdogTick(100, 5000);") === true);
+  check("watchdog: a changed frame unfreezes",
+    run(sb, "feedWatchdogTick(200, 5000);") === false);
+
+  // Plain-words status pill.
+  run(sb, "state.recording = true; state.swingCount = 3; refreshStatusText();");
+  check("status while recording counts swings",
+    run(sb, "statusEl.textContent;") === "● Recording — 3 swings");
+  run(sb, "state.swingCount = 1; refreshStatusText();");
+  check("status singular swing",
+    run(sb, "statusEl.textContent;") === "● Recording — 1 swing");
+  run(sb, "state.recording = false; refreshStatusText();");
+  check("status idle with a live camera",
+    run(sb, "statusEl.textContent;") === "Camera on — tap Start Session");
+  run(sb, "feedWatch.frozen = true; refreshStatusText();");
+  check("status frozen says no video",
+    run(sb, "statusEl.textContent;") === "No video — check the camera");
+  run(sb, "feedWatch.frozen = false; video.srcObject = null; refreshStatusText();");
+  check("status with no camera",
+    run(sb, "statusEl.textContent;") === "Camera off — allow camera access");
+  run(sb, "video.srcObject = {};");
+
+  // On-video banner: shows the problem, hides when the picture flows.
+  run(sb, "feedWatch.frozen = true; updateFeedBanner();");
+  check("banner shows the no-frames message when frozen",
+    run(sb, "feedBannerEl.textContent;").indexOf("No video frames") === 0 &&
+    run(sb, "feedBannerEl.classList._toggles[feedBannerEl.classList._toggles.length - 1][1];") === false);
+  run(sb, "feedWatch.frozen = false; updateFeedBanner();");
+  check("banner hides when the feed flows",
+    run(sb, "feedBannerEl.classList._toggles[feedBannerEl.classList._toggles.length - 1][1];") === true);
+
+  // Export shape guard: downloadSession must keep every field Yancy's
+  // tooling already reads (the Dec 10 export included all of these).
+  var dl = extractFn("downloadSession");
+  ["exportedAt", "build", "profile", "streamStart", "streamEnd", "streamGaps",
+   "diagnostics", "clipMime", "calibration", "swings"].forEach(function (k) {
+    check("export still carries '" + k + "'", dl.indexOf(k + ":") >= 0);
+  });
+  ["detections", "loggedSwings", "wasSavingAtExport", "crackDetectOn",
+   "crackTriggers", "crackMic", "crackMicLabel", "micList", "cameraLive",
+   "videoSize", "lastClipError", "clipsAssembled"].forEach(function (k) {
+    check("export diagnostics still carry '" + k + "'", dl.indexOf(k + ":") >= 0);
+  });
+})();
+
 console.log(failures ? "\n" + failures + " FAILURES" : "\nall pass");
 process.exit(failures ? 1 : 0);

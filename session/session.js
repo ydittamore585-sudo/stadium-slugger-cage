@@ -85,11 +85,99 @@ function applyH(H, u, v) {
 var video = document.getElementById("cam");
 var overlay = document.getElementById("overlay");
 var octx = overlay.getContext("2d");
-// Camera-live check: the swing detector runs automatically whenever the
-// camera feed is actually delivering frames. Saving (state.recording) is
-// a separate user choice — it only controls whether swings are logged.
+// Camera-live check — HONEST (2026-12-10: the old check only proved a
+// stream was attached and metadata had loaded, so the page said
+// "Camera live" while the user saw a black preview and the detector saw
+// zero motion — Yancy's Dec 10 export: cameraLive true, 0 detections,
+// 0 swings. His laptop photo showed why: getUserMedia had handed us the
+// "GoPro Webcam" virtual camera, which serves its splash screen as a
+// track with metadata but sends no frames — the detector was watching a
+// still logo. A camera counts as live only when frames are actually
+// playing AND changing: the video must not be paused, the track must be
+// live and unmuted, and the frame watchdog must not have flagged the
+// feed frozen. Never report live without a visible frame.)
+var feedWatch = { lastHash: null, lastChangeMs: 0, frozen: false };
+var FEED_FROZEN_MS = 3000; // no pixel change for 3 s = frozen feed
 function cameraLive() {
-  return !!(video.srcObject && video.readyState >= 2);
+  if (!video.srcObject || video.readyState < 2) return false;
+  if (video.paused || !video.videoWidth) return false;
+  try {
+    var t = state.stream && state.stream.getVideoTracks()[0];
+    if (t && (t.readyState !== "live" || t.muted)) return false;
+  } catch (e) {}
+  if (feedWatch.frozen) return false;
+  return true;
+}
+// The video element must be PLAYING, not just loaded: no play() call
+// ever existed here — playback relied on the autoplay attribute, which
+// silently doesn't fire (background tab at load, Android quirks),
+// leaving a black preview that still passed the old cameraLive() check.
+function playVideo() {
+  try {
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { /* tap-to-play banner covers it */ });
+  } catch (e) {}
+}
+// One place that recomputes the plain-words status pill from the real
+// state — called on every transition and throttled from the loop, so the
+// pill can never go stale the way the old one-shot strings did.
+function refreshStatusText() {
+  if (!statusEl) return;
+  var text;
+  if (state.recording) {
+    text = "● Recording — " + state.swingCount + " swing" + (state.swingCount === 1 ? "" : "s");
+  } else if (feedWatch.frozen) {
+    text = "No video — check the camera";
+  } else if (cameraLive()) {
+    text = "Camera on — tap Start Session";
+  } else if (video.srcObject) {
+    text = "Camera not showing — tap the video";
+  } else {
+    text = "Camera off — allow camera access";
+  }
+  if (statusEl.textContent !== text) {
+    statusEl.textContent = text;
+    statusEl.className = "status " + (state.recording ? "recording" : "idle");
+  }
+}
+// On-screen truth about the preview, in plain words, on the video
+// itself — so a kid sees the camera state where the picture should be.
+var feedBannerEl = null;
+function updateFeedBanner() {
+  if (!feedBannerEl) feedBannerEl = document.getElementById("feed-state");
+  if (!feedBannerEl) return;
+  var show = "";
+  if (!video.srcObject) show = "Camera off — allow camera access to see the picture";
+  else if (feedWatch.frozen) show = "No video frames — check the camera is on and plugged in, then tap the video";
+  else if (video.paused) show = "Camera paused — tap the video to start it";
+  feedBannerEl.textContent = show;
+  feedBannerEl.classList.toggle("hidden", !show);
+}
+function refreshCameraUI() {
+  refreshStatusText();
+  updateFeedBanner();
+}
+// Frame watchdog: the loop already draws every frame into the proc
+// canvas for motion detection — if those pixels stop changing for 3 s
+// while a stream is attached, the feed is frozen (paused video, dead
+// track, stuck remote stream), not live. Pure except for the banner /
+// status side effects on transitions, so it stays unit-testable.
+function feedWatchdogTick(hash, nowMs) {
+  if (feedWatch.lastHash === null || hash !== feedWatch.lastHash) {
+    feedWatch.lastHash = hash;
+    feedWatch.lastChangeMs = nowMs;
+    if (feedWatch.frozen) {
+      feedWatch.frozen = false;
+      refreshCameraUI();
+    }
+    return false;
+  }
+  if (!feedWatch.frozen && nowMs - feedWatch.lastChangeMs > FEED_FROZEN_MS) {
+    feedWatch.frozen = true;
+    refreshCameraUI();
+    return true;
+  }
+  return feedWatch.frozen;
 }
 var btnStart = document.getElementById("btn-start");
 var btnStop = document.getElementById("btn-stop");
@@ -271,6 +359,10 @@ function attachLocalStream(stream) {
       settled = true;
       overlay.width = video.videoWidth || 1280;
       overlay.height = video.videoHeight || 720;
+      // Start playback explicitly — autoplay alone silently doesn't fire
+      // sometimes, and a paused video still passed the old live check.
+      playVideo();
+      refreshCameraUI();
       // The clip ring starts when the camera goes live — not only when
       // Save is pressed — so manual "Save video" has buffered chunks.
       // (2026-09-26: cold recorder errored "no data yet" on a live camera.)
@@ -323,7 +415,7 @@ function switchLocalCamera(deviceId) {
   btnStart.disabled = true;
   initCamera(deviceId).then(function () {
     btnStart.disabled = false;
-    statusEl.textContent = "Camera live — swings show on TV, hit Save to log them";
+    refreshStatusText();
     ensureLoop();
     listCameras();
   }).catch(function () {
@@ -412,7 +504,11 @@ function frameMotion() {
     biasRatio: energy > 0 ? Math.abs(signed) / energy : 0,
     // Centroid of motion in PROC-space px, or null when nothing is hot.
     hotX: hot ? hotSumX / hot : null,
-    hotY: hot ? hotSumY / hot : null
+    hotY: hot ? hotSumY / hot : null,
+    // Sampled pixel checksum of this frame — the feed watchdog uses it
+    // to prove frames are actually changing (a paused video draws the
+    // same pixels forever and hashes identically).
+    hash: frameHash(img)
   };
 }
 
@@ -1009,6 +1105,7 @@ function logSwing(manual, ps) {
   // Live counter always increments — the TV shows every detected swing.
   state.swingCount++;
   mSwings.textContent = state.swingCount;
+  if (state.recording) refreshStatusText(); // keeps "● Recording — N swings" live
   drawSwingMarker();
   beep(880, 150);
   // Push the count to the TV on EVERY detection, even when not saving and
@@ -1094,6 +1191,12 @@ function logSwing(manual, ps) {
         n: state.swingCount,
         exitVeloMph: result.exitVeloMph,
         launchAngleDeg: result.launchAngleDeg,
+        // TV ball-flight plan, when the analyzer has one. analyzeSwing
+        // computes no physics landing today, so this is normally absent
+        // and the TV shows metrics only — it never fabricates a landing
+        // spot. A producer that runs the flagship physics attaches
+        // result.flight (buildTvFlightPlan output) and the TV streaks it.
+        flight: result.flight || null,
         at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
       });
     }
@@ -1174,7 +1277,7 @@ document.getElementById("btn-clear-swings").addEventListener("click", function (
 
 function drawSwingMarker() {
   var W = overlay.width, H = overlay.height;
-  octx.strokeStyle = "#4ade80"; octx.lineWidth = 4;
+  octx.strokeStyle = "#3ddc84"; octx.lineWidth = 4;
   octx.strokeRect(W*0.3, H*0.3, W*0.4, H*0.4);
   setTimeout(function () {
     octx.clearRect(0, 0, W, H);
@@ -1190,6 +1293,7 @@ function drawSwingMarker() {
 var loopRunning = false;
 var lastFrameTime = 0;
 var lastMeterUpdate = 0;
+var lastStatusRefresh = 0;
 var motionFillEl = null, motionThreshEl = null;
 
 function ensureLoop() {
@@ -1217,6 +1321,8 @@ function loop(ts) {
   lastFrameTime = ts;
   try {
     var m = frameMotion();
+    // Prove the feed is flowing: identical pixels for 3 s = frozen.
+    feedWatchdogTick(m.hash, Date.now());
     lastHotFrac = m.hotFrac;
     if (m.hotX !== null && m.hotY !== null) {
       motionSeed = { x: m.hotX / PROC_W, y: m.hotY / PROC_H, t: Date.now() };
@@ -1224,6 +1330,13 @@ function loop(ts) {
     if (ts - lastMeterUpdate > 200) {
       lastMeterUpdate = ts;
       updateMotionMeter(m.hotFrac);
+    }
+    // Self-healing status + banner (throttled): the pill and the
+    // on-video banner always match the real camera state, even across
+    // the play() race right after the camera attaches.
+    if (ts - lastStatusRefresh > 500) {
+      lastStatusRefresh = ts;
+      refreshCameraUI();
     }
     // Detector runs automatically when the camera is live — no Start press
     // needed. state.recording (saving) only controls whether swings are logged.
@@ -1357,7 +1470,7 @@ function updateAudioMeter() {
   if (!audioFillEl) return;
   var lv = crackDetector.level();
   audioFillEl.style.width = (lv * 100).toFixed(1) + "%";
-  audioFillEl.style.background = lv >= 0.66 ? "#4ade80" : "#2a5aa0";
+  audioFillEl.style.background = lv >= 0.66 ? "#3ddc84" : "#ffb020";
   requestAnimationFrame(updateAudioMeter);
 }
 
@@ -1365,7 +1478,7 @@ function flashAudioMeter() {
   if (!audioFillEl) audioFillEl = document.getElementById("audio-fill");
   if (!audioFillEl) return;
   audioFillEl.style.width = "100%";
-  audioFillEl.style.background = "#4ade80";
+  audioFillEl.style.background = "#3ddc84";
 }
 
 function setCrackToggleUI(on, label) {
@@ -1598,8 +1711,7 @@ function startSession() {
   } catch (e) {}
 
   state.recording = true;
-  statusEl.textContent = "● Saving — swings logged to session";
-  statusEl.className = "status recording";
+  refreshStatusText();
   if (window.CageCast && CageCast.isConnected()) CageCast.session('live', 'Saving swings');
   ensureClipRing(); // ring starts when the camera goes live
   // (attachLocalStream/onRemoteStream) and stays buffered — never throw
@@ -1631,8 +1743,7 @@ function stopSession() {
     CageCast.session(cameraLive() ? 'live' : 'idle', cameraLive() ? 'Not saving' : 'Session ended');
   }
   if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
-  statusEl.textContent = cameraLive() ? "Camera live — hit Save to log swings" : "Session ended";
-  statusEl.className = "status idle";
+  refreshStatusText();
   btnStop.classList.add("hidden");
   btnStart.classList.remove("hidden");
   if (btnMark) btnMark.classList.add("hidden");
@@ -2041,7 +2152,7 @@ function selectLocal() {
   listMics();
   initCamera().then(function () {
     btnStart.disabled = false;
-    statusEl.textContent = "Camera live — swings show on TV, hit Save to log them";
+    refreshStatusText();
     ensureLoop();
     listCameras(); // refresh: real device labels need the granted permission
     listMics();
@@ -2085,6 +2196,7 @@ window.SessionApp.onRemoteStream = function (stream) {
     state.stream = stream;
     watchStreamEnded(stream);
     video.srcObject = stream;
+    playVideo();
     video.onloadedmetadata = function () {
       overlay.width = video.videoWidth || 1280;
       overlay.height = video.videoHeight || 720;
@@ -2095,6 +2207,7 @@ window.SessionApp.onRemoteStream = function (stream) {
     }
     btnStart.disabled = false;
     statusEl.textContent = "Phone camera connected — ready";
+    refreshCameraUI();
     document.getElementById("camera-hint").innerHTML =
       "Viewing the phone's camera — analysis runs on this laptop.<br>" +
       "Load the phone's calibration file below for accurate numbers.";
@@ -2161,7 +2274,19 @@ document.getElementById("profile-file").addEventListener("change", function (ev)
   r.readAsText(f);
 });
 
+// Tap the preview to (re)start the picture: if autoplay never fired or
+// the feed froze, one tap retries play() and clears the frozen flag (the
+// watchdog re-flags it within 3 s if the feed is genuinely dead).
+var cameraWrap = document.getElementById("camera-wrap");
+if (cameraWrap) cameraWrap.addEventListener("click", function () {
+  feedWatch.frozen = false;
+  feedWatch.lastHash = null;
+  playVideo();
+  refreshCameraUI();
+});
+
 // Default: this device's camera (previous behavior).
 selectLocal();
+refreshCameraUI();
 
 })();

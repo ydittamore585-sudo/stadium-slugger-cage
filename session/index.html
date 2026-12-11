@@ -8,17 +8,15 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>Cage Session — Stadium Slugger</title>
-<link rel="stylesheet" href="styles.css?v=20260920c">
+<link rel="stylesheet" href="styles.css?v=20261210b">
 </head>
 <body>
 <div id="app">
   <header id="topbar">
-    <h1>⚾ Cage Session <span id="build-tag-top" style="font-size:12px;font-weight:normal;opacity:.65" title="Build running on this device — both devices should match"></span></h1>
-    <div id="session-status" class="status idle">Ready</div>
-    <button id="btn-start" class="big">● Save</button>
-    <button id="btn-stop" class="big hidden" disabled>■ Done</button>
-    <button id="btn-mark" class="big hidden" title="Log a swing manually — ground truth for detector tuning">✋ Mark</button>
-    <button id="btn-cast" class="big ghost" title="Cast to the TV">📺 Cast</button>
+    <h1><span class="slugger">STADIUM</span> SLUGGER <span class="page-tag">CAGE SESSION</span> <span id="build-tag-top" style="font-size:12px;font-weight:normal;opacity:.65" title="Build running on this device — both devices should match"></span></h1>
+    <div id="session-status" class="status idle">Starting camera…</div>
+    <button id="btn-start" class="big">▶ Start Session</button>
+    <button id="btn-stop" class="big hidden" disabled>■ Stop</button>
   </header>
 
   <div id="camera-wrap">
@@ -26,11 +24,20 @@
     <canvas id="overlay"></canvas>
     <div id="calib-markers"></div>
     <div id="ball-markers"></div>
+    <div id="feed-state" class="hidden"></div>
   </div>
-  <div id="camera-hint">Position the camera where it was calibrated<br>(4 ft high, ~6 ft behind plate, ~6.5 ft toward 1st base)</div>
+  <div id="camera-hint">Camera goes 4 ft high, ~6 ft behind the plate, ~6.5 ft toward 1st base.</div>
 
-  <details id="camera-setup">
-    <summary>📷 Camera setup</summary>
+  <!-- One Advanced drawer holds everything a kid doesn't need mid-session:
+       camera/mic pickers, phone broadcast, calibration, crack detect,
+       GoPro, sound, and the manual Mark button. The session itself is
+       just the big preview + Start/Stop above. -->
+  <details id="advanced-setup">
+    <summary>Advanced — camera, sound &amp; TV</summary>
+    <div class="row" style="margin:10px 0">
+      <button id="btn-mark" class="btn hidden" title="Log a swing manually — ground truth for detector tuning">✋ Mark swing</button>
+      <button id="btn-cast" class="btn ghost" title="Cast to the TV">📺 Cast to TV</button>
+    </div>
   <div id="source-picker">
     <button id="src-local" class="src active">📷 This device's camera</button>
     <button id="btn-broadcast" class="src">📡 Phone: broadcast camera</button>
@@ -41,17 +48,17 @@
   </div>
   <div id="camera-picker-row" style="display:flex;gap:8px;align-items:center;margin:0 0 12px;">
     <label for="camera-select" style="font-size:0.85rem;color:#9fb0d0;white-space:nowrap;">Camera:</label>
-    <select id="camera-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #2a3350;background:#141b2e;color:#fff;font-size:0.85rem;">
+    <select id="camera-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#f2f5f9;font-size:0.85rem;">
       <option value="">Detecting cameras…</option>
     </select>
-    <button id="camera-rescan" title="Re-scan for cameras" style="padding:10px 12px;border-radius:10px;border:2px solid #2a3350;background:#141b2e;color:#cdd8ee;cursor:pointer;">↻</button>
+    <button id="camera-rescan" title="Re-scan for cameras" style="padding:10px 12px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#8b94a3;cursor:pointer;">↻</button>
   </div>
   <div id="mic-picker-row" style="display:flex;gap:8px;align-items:center;margin:0 0 12px;">
     <label for="mic-select" style="font-size:0.85rem;color:#9fb0d0;white-space:nowrap;">Mic:</label>
-    <select id="mic-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #2a3350;background:#141b2e;color:#fff;font-size:0.85rem;">
+    <select id="mic-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#f2f5f9;font-size:0.85rem;">
       <option value="">Detecting mics…</option>
     </select>
-    <button id="mic-rescan" title="Re-scan for microphones" style="padding:10px 12px;border-radius:10px;border:2px solid #2a3350;background:#141b2e;color:#cdd8ee;cursor:pointer;">↻</button>
+    <button id="mic-rescan" title="Re-scan for microphones" style="padding:10px 12px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#8b94a3;cursor:pointer;">↻</button>
   </div>
 
   <div id="cast-panel" class="hidden">
@@ -147,7 +154,7 @@
     <div id="motion-meter" title="Live motion level — swings spike past the yellow line"><div id="motion-fill"></div><div id="motion-thresh"></div></div>
     <button id="crack-toggle" class="btn ghost" title="Detect swings by the crack of the bat on the microphone — works at any camera distance">🎤 Crack detect: off</button>
     <button id="bat-cal-btn" class="btn ghost" title="Learn the crack sound of your bats — hit 3 balls with each bat and I'll set the trigger from the real sound">🏏 Calibrate bats</button>
-    <div id="audio-meter" title="Live mic level in the bat-crack band — clap to test" style="position:relative;flex:1;height:10px;background:#0a0e1a;border-radius:6px;border:1px solid #2a3350;overflow:hidden;min-width:60px"><div id="audio-fill" style="height:100%;width:0%;background:#2a5aa0;transition:width 120ms linear"></div></div>
+    <div id="audio-meter" title="Live mic level in the bat-crack band — clap to test" style="position:relative;flex:1;height:10px;background:#0a0e14;border-radius:6px;border:1px solid #1c2330;overflow:hidden;min-width:60px"><div id="audio-fill" style="height:100%;width:0%;background:#ffb020;transition:width 120ms linear"></div></div>
     <span id="crack-status" style="font-size:12px;opacity:.7;white-space:nowrap"></span>
   </div>
 
@@ -160,12 +167,22 @@
     <button id="btn-gopro-start" class="big">⏺ Rec</button>
     <button id="btn-gopro-stop" class="big" disabled>⏹ Stop</button>
   </div>
+  <label id="clip-toggle-wrap"><input type="checkbox" id="clip-toggle" checked> Save each swing's clip for replay (~6 s each)</label>
+  <div class="row" style="margin:0 0 12px">
+    <button id="btn-sound" class="btn ghost">🔊 Sound on</button>
+  </div>
+  <details id="profile-details">
+    <summary>Calibration profile</summary>
+    <div id="profile-info">Loading…</div>
+    <label id="profile-load">Phone calibration file (wizard export):
+      <input type="file" id="profile-file" accept=".json,application/json">
+    </label>
+    <div id="profile-warn"></div>
   </details>
-  <label id="clip-toggle-wrap"><input type="checkbox" id="clip-toggle" checked> Capture each swing's clip for replay in the log (~6 s: 4 s pre-roll + 2 s post, ~2.5 MB each — download them all with ⬇ Swings (.zip))</label>
+  </details>
   <div id="controls2">
     <button id="btn-download" class="hidden" disabled>⬇ Download Swing Log</button>
     <button id="btn-download-swings" title="Download every captured swing clip as one .zip file">⬇ Swings (.zip)</button>
-    <button id="btn-sound">🔊 Sound on</button>
   </div>
 
   <div id="live-metrics">
@@ -177,15 +194,6 @@
 
   <h2>Swing Log <button id="btn-clear-swings" title="Delete all swing entries">Clear</button> <span id="clip-status" class="clip-status"></span></h2>
   <div id="swing-log"><p class="empty">No swings yet. Take a cut.</p></div>
-
-  <details id="profile-details">
-    <summary>Calibration profile</summary>
-    <div id="profile-info">Loading…</div>
-    <label id="profile-load">Phone calibration file (wizard export):
-      <input type="file" id="profile-file" accept=".json,application/json">
-    </label>
-    <div id="profile-warn"></div>
-  </details>
 
   <footer id="build-bar">
     <a id="build-tag" href="#" style="color:#8a9bbd" title="Build running on this device — tap to load the newest build fresh from the server">build …</a>
@@ -206,7 +214,7 @@
 <script src="audio-crack.js?v=20260921o"></script>
 <script src="clip-assemble.js?v=20260923z"></script>
 <script src="ball-detect.js?v=20261004a"></script>
-<script src="session.js?v=20261005a"></script>
+<script src="session.js?v=20261210a"></script>
 <script src="gopro-bridge.js?v=20260919e"></script>
 </body>
 </html>
