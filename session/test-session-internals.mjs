@@ -465,8 +465,10 @@ function synthTrail(sb, opts) {
   var parts = [
     extractVar("feedWatch"),
     extractVar("FEED_FROZEN_MS"),
+    extractVar("autoStartDone"),
     extractFn("cameraLive"),
     extractFn("feedWatchdogTick"),
+    extractFn("autoStartArmed"),
     extractFn("refreshStatusText"),
     extractFn("refreshCameraUI"),
     extractFn("updateFeedBanner")
@@ -528,8 +530,16 @@ function synthTrail(sb, opts) {
   check("status singular swing",
     run(sb, "statusEl.textContent;") === "● Recording — 1 swing");
   run(sb, "state.recording = false; refreshStatusText();");
-  check("status idle with a live camera",
+  check("status idle with a live camera says the session starts itself",
+    run(sb, "statusEl.textContent;") === "Camera on — starting session…");
+  run(sb, "autoStartDone = true; refreshStatusText();");
+  check("status idle once auto-start is spent says tap Start",
     run(sb, "statusEl.textContent;") === "Camera on — tap Start Session");
+  run(sb, "autoStartDone = false;");
+  run(sb, "state.recording = true; feedWatch.frozen = true; refreshStatusText();");
+  check("status while recording a frozen feed says no video",
+    run(sb, "statusEl.textContent;") === "● Recording — no video! Check the camera");
+  run(sb, "state.recording = false; feedWatch.frozen = false;");
   run(sb, "feedWatch.frozen = true; refreshStatusText();");
   check("status frozen says no video",
     run(sb, "statusEl.textContent;") === "No video — check the camera");
@@ -559,6 +569,160 @@ function synthTrail(sb, opts) {
    "videoSize", "lastClipError", "clipsAssembled"].forEach(function (k) {
     check("export diagnostics still carry '" + k + "'", dl.indexOf(k + ":") >= 0);
   });
+})();
+
+// ---- 8. Crack detect on by default + automatic session start (2026-12-10) ----
+// Yancy: "the Crack detector can be on all the time. Most of this should
+// be automatic now." Fresh loads arm the mic and begin the session once
+// frames are proven flowing — no Start tap, no toggle tap.
+(function () {
+  // 8a. Crack preference: no stored value = on; an explicit "off" persists.
+  var parts = [
+    extractVar("CRACK_PREF_KEY"),
+    extractFn("crackPrefDefaultOn"),
+    extractFn("saveCrackPref")
+  ];
+  var sb = {};
+  vm.createContext(sb);
+  var store = {};
+  sb.localStorage = {
+    getItem: function (k) { return k in store ? store[k] : null; },
+    setItem: function (k, v) { store[k] = String(v); },
+    removeItem: function (k) { delete store[k]; }
+  };
+  vm.runInContext(parts.join("\n"), sb);
+  check("crack pref defaults on with no stored value",
+    run(sb, "crackPrefDefaultOn();") === true);
+  check("crack pref honors stored off",
+    run(sb, "localStorage.setItem(CRACK_PREF_KEY, 'off'); crackPrefDefaultOn();") === false);
+  check("crack pref honors stored on",
+    run(sb, "localStorage.setItem(CRACK_PREF_KEY, 'on'); crackPrefDefaultOn();") === true);
+  check("saveCrackPref(false) persists off",
+    run(sb, "saveCrackPref(false); localStorage.getItem(CRACK_PREF_KEY);") === "off" &&
+    run(sb, "crackPrefDefaultOn();") === false);
+  check("saveCrackPref(true) persists on",
+    run(sb, "saveCrackPref(true); localStorage.getItem(CRACK_PREF_KEY);") === "on" &&
+    run(sb, "crackPrefDefaultOn();") === true);
+  // Storage throwing (private mode) must fail ON, never silently off.
+  sb.localStorage = {
+    getItem: function () { throw new Error("denied"); },
+    setItem: function () { throw new Error("denied"); }
+  };
+  check("crack pref fails ON when storage throws",
+    run(sb, "crackPrefDefaultOn();") === true);
+  check("saveCrackPref never throws when storage throws",
+    run(sb, "saveCrackPref(false); true;") === true);
+
+  // 8b. Auto-start gate: live camera + proven flow + nothing started yet.
+  var parts2 = [
+    extractVar("feedWatch"),
+    extractVar("FEED_FROZEN_MS"),
+    extractVar("autoStartDone"),
+    extractFn("cameraLive"),
+    extractFn("feedWatchdogTick"),
+    extractFn("resetFeedWatch"),
+    extractFn("autoStartArmed"),
+    extractFn("shouldAutoStart"),
+    extractFn("refreshStatusText"),
+    extractFn("refreshCameraUI"),
+    extractFn("updateFeedBanner")
+  ];
+  var sb2 = {};
+  vm.createContext(sb2);
+  vm.runInContext(parts2.join("\n"), sb2);
+  run(sb2, "video = { srcObject: {}, readyState: 4, paused: false, videoWidth: 1280," +
+    " play: function () { return { catch: function () {} }; } };");
+  run(sb2, "state = { recording: false, swingCount: 0," +
+    " stream: { getVideoTracks: function () { return [{ readyState: 'live', muted: false }]; } } };");
+  run(sb2, "statusEl = { textContent: '', className: '' };");
+  run(sb2, "feedBannerEl = { textContent: '', classList: { _toggles: []," +
+    " toggle: function (c, force) { this._toggles.push([c, force]); } } };");
+  run(sb2, "document = { getElementById: function () { return null; } };");
+
+  check("auto-start gate closed before flow is proven",
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "feedWatchdogTick(100, 1000);"); // first frame: sets the hash, no proof yet
+  check("one frame alone does not prove flow",
+    run(sb2, "feedWatch.proven;") === false &&
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "feedWatchdogTick(200, 1100);"); // pixels changed: proven
+  check("a changed frame proves flow",
+    run(sb2, "feedWatch.proven;") === true);
+  check("auto-start gate opens on a proven live feed",
+    run(sb2, "shouldAutoStart();") === true);
+  run(sb2, "state.recording = true;");
+  check("auto-start gate closed while recording",
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "state.recording = false; autoStartDone = true;");
+  check("auto-start gate closed once spent (after Stop)",
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "autoStartDone = false; video.paused = true;");
+  check("auto-start gate closed when the video is paused",
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "video.paused = false; feedWatch.frozen = true;");
+  check("auto-start gate closed on a frozen feed (GoPro splash)",
+    run(sb2, "shouldAutoStart();") === false);
+  run(sb2, "resetFeedWatch();");
+  check("resetFeedWatch clears proof and the frozen flag",
+    run(sb2, "feedWatch.proven;") === false &&
+    run(sb2, "feedWatch.frozen;") === false &&
+    run(sb2, "feedWatch.lastHash;") === null);
+  check("auto-start gate closed again after a stream reset",
+    run(sb2, "shouldAutoStart();") === false);
+
+  // Status pill wording for the new states.
+  run(sb2, "feedWatch.frozen = false; autoStartDone = false;");
+  run(sb2, "feedWatchdogTick(300, 2000); feedWatchdogTick(400, 2100);"); // prove flow again
+  run(sb2, "refreshStatusText();");
+  check("status says the session is starting itself while auto-start is armed",
+    run(sb2, "statusEl.textContent;") === "Camera on — starting session…");
+  run(sb2, "autoStartDone = true; refreshStatusText();");
+  check("status falls back to tap-Start once auto-start is spent",
+    run(sb2, "statusEl.textContent;") === "Camera on — tap Start Session");
+  run(sb2, "state.recording = true; feedWatch.frozen = true; refreshStatusText();");
+  check("status while recording a frozen feed says no video",
+    run(sb2, "statusEl.textContent;") === "● Recording — no video! Check the camera");
+
+  // 8c. Wiring (source-level, same style as section 6): the loop calls the
+  // auto-start, both session transitions spend it, the boot arms the mic,
+  // and the toggle persists its choice.
+  check("startSession spends the auto-start",
+    extractFn("startSession").indexOf("autoStartDone = true") >= 0);
+  check("stopSession spends the auto-start",
+    extractFn("stopSession").indexOf("autoStartDone = true") >= 0);
+  check("maybeAutoStart starts the session",
+    extractFn("maybeAutoStart").indexOf("startSession()") >= 0);
+  check("the detector loop calls maybeAutoStart",
+    extractFn("loop").indexOf("maybeAutoStart()") >= 0);
+  check("boot arms the crack detector",
+    SRC.indexOf("maybeAutoStartCrack();") >= 0);
+  check("crack auto-start honors the preference",
+    extractFn("maybeAutoStartCrack").indexOf("crackPrefDefaultOn()") >= 0);
+  check("crack toggle persists its choice",
+    SRC.indexOf("saveCrackPref(false)") >= 0 &&
+    SRC.indexOf("saveCrackPref(true)") >= 0);
+  check("crack 'on' status goes through the suspended-aware label",
+    extractFn("crackStatusHandler").indexOf("refreshCrackMicLabel()") >= 0);
+  check("mic label names the one tap the autoplay policy needs",
+    extractFn("refreshCrackMicLabel").indexOf("tap anywhere once to start listening") >= 0);
+  check("local attach resets the feed watchdog",
+    extractFn("attachLocalStream").indexOf("resetFeedWatch()") >= 0);
+  var remoteStart = SRC.indexOf("window.SessionApp.onRemoteStream");
+  var remoteBlock = SRC.slice(remoteStart, remoteStart + 2000);
+  check("phone-feed path runs the detector loop (auto-start works there too)",
+    remoteBlock.indexOf("ensureLoop()") >= 0);
+  check("phone-feed path resets the feed watchdog",
+    remoteBlock.indexOf("resetFeedWatch()") >= 0);
+  // Export diagnostics still read the live detector state (never a stale
+  // "on" from the preference — the export says what actually ran).
+  var dl2 = extractFn("downloadSession");
+  check("export crackDetectOn reads the live detector state",
+    dl2.indexOf("crackDetector && crackDetector.isRunning()") >= 0);
+  var html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  check("crack toggle ships showing on",
+    html.indexOf("🎤 Crack detect: on") >= 0);
+  check("session.js version bumped for this change",
+    html.indexOf("session.js?v=20261210c") >= 0);
 })();
 
 console.log(failures ? "\n" + failures + " FAILURES" : "\nall pass");

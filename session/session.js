@@ -96,7 +96,7 @@ var octx = overlay.getContext("2d");
 // playing AND changing: the video must not be paused, the track must be
 // live and unmuted, and the frame watchdog must not have flagged the
 // feed frozen. Never report live without a visible frame.)
-var feedWatch = { lastHash: null, lastChangeMs: 0, frozen: false };
+var feedWatch = { lastHash: null, lastChangeMs: 0, frozen: false, proven: false };
 var FEED_FROZEN_MS = 3000; // no pixel change for 3 s = frozen feed
 function cameraLive() {
   if (!video.srcObject || video.readyState < 2) return false;
@@ -124,10 +124,17 @@ function playVideo() {
 function refreshStatusText() {
   if (!statusEl) return;
   var text;
-  if (state.recording) {
+  if (state.recording && feedWatch.frozen) {
+    // Recording but nothing can be detected — say so instead of keeping
+    // a healthy "Recording" pill over a dead feed.
+    text = "● Recording — no video! Check the camera";
+  } else if (state.recording) {
     text = "● Recording — " + state.swingCount + " swing" + (state.swingCount === 1 ? "" : "s");
   } else if (feedWatch.frozen) {
     text = "No video — check the camera";
+  } else if (cameraLive() && autoStartArmed()) {
+    // The session is about to start itself — no tap needed.
+    text = "Camera on — starting session…";
   } else if (cameraLive()) {
     text = "Camera on — tap Start Session";
   } else if (video.srcObject) {
@@ -163,9 +170,20 @@ function refreshCameraUI() {
 // track, stuck remote stream), not live. Pure except for the banner /
 // status side effects on transitions, so it stays unit-testable.
 function feedWatchdogTick(hash, nowMs) {
-  if (feedWatch.lastHash === null || hash !== feedWatch.lastHash) {
+  if (feedWatch.lastHash === null) {
+    // First frame of a stream: nothing to compare against yet — the feed
+    // has not PROVEN it is flowing. A frozen GoPro splash also produces
+    // a first frame, so proof needs a second, different hash (below).
     feedWatch.lastHash = hash;
     feedWatch.lastChangeMs = nowMs;
+    return false;
+  }
+  if (hash !== feedWatch.lastHash) {
+    feedWatch.lastHash = hash;
+    feedWatch.lastChangeMs = nowMs;
+    // Pixels actually changed: the feed is flowing, not a still picture.
+    // This is what the auto-start gate waits for.
+    feedWatch.proven = true;
     if (feedWatch.frozen) {
       feedWatch.frozen = false;
       refreshCameraUI();
@@ -178,6 +196,15 @@ function feedWatchdogTick(hash, nowMs) {
     return true;
   }
   return feedWatch.frozen;
+}
+// A new stream must prove flow from scratch: the GoPro splash is a
+// different still picture from the last stream's last frame, and the
+// auto-start gate must never inherit proof from a dead stream.
+function resetFeedWatch() {
+  feedWatch.lastHash = null;
+  feedWatch.lastChangeMs = 0;
+  feedWatch.frozen = false;
+  feedWatch.proven = false;
 }
 var btnStart = document.getElementById("btn-start");
 var btnStop = document.getElementById("btn-stop");
@@ -350,6 +377,7 @@ function watchStreamEnded(stream) {
 
 function attachLocalStream(stream) {
   state.stream = stream;
+  resetFeedWatch(); // this stream must prove flow from scratch
   watchStreamEnded(stream);
   video.srcObject = stream;
   return new Promise(function (resolve) {
@@ -1347,6 +1375,9 @@ function loop(ts) {
       // detector is gated until the feed recovers.
       return;
     }
+    // Auto-start: once the feed has proven it flows, begin the session
+    // without a Start tap. After Stop, autoStartDone blocks re-entry.
+    maybeAutoStart();
     if (!swingDetector) createDetector();
     // Feed the prominence detector: h = motion level, cx/cy = centroid.
     // Exposure-shift guard: biasRatio near 1 means global illumination
@@ -1471,6 +1502,9 @@ function updateAudioMeter() {
   var lv = crackDetector.level();
   audioFillEl.style.width = (lv * 100).toFixed(1) + "%";
   audioFillEl.style.background = lv >= 0.66 ? "#3ddc84" : "#ffb020";
+  // Flip "mic armed — tap anywhere…" to "mic live" the moment the first
+  // tap resumes the AudioContext (poll() retries resume every 30 ms).
+  refreshCrackMicLabel();
   requestAnimationFrame(updateAudioMeter);
 }
 
@@ -1490,18 +1524,57 @@ function setCrackToggleUI(on, label) {
   if (crackStatusEl) crackStatusEl.textContent = label || "";
 }
 
+/* Crack detect is ON by default (Yancy, 2026-12-10: "the Crack detector
+   can be on all the time"). The toggle in Advanced is the only off
+   switch, and it persists in localStorage — a fresh load has it on.
+   No stored value = on. */
+var CRACK_PREF_KEY = "cage.crackDetect";
+function crackPrefDefaultOn() {
+  try { return localStorage.getItem(CRACK_PREF_KEY) !== "off"; }
+  catch (e) { return true; } // storage unavailable: fail ON, never silently off
+}
+function saveCrackPref(on) {
+  try { localStorage.setItem(CRACK_PREF_KEY, on ? "on" : "off"); } catch (e) {}
+}
+
 function startCrackDetector() {
   // (Re)start the crack detector on the picked mic (or OS default).
-  // Called from the toggle click = user gesture, satisfying autoplay policy.
+  // Called from the toggle click (a user gesture) and from the boot
+  // auto-start below. Without a gesture the AudioContext starts
+  // suspended — poll() retries resume() every 30 ms, so the first tap
+  // anywhere on the page arms it for real; refreshCrackMicLabel says so
+  // honestly until it does.
   setCrackToggleUI(false, "listening…");
   crackDetector = createCrackDetector(onBatCrack);
   crackDetector.start(crackStatusHandler, savedMicDeviceId() || null);
 }
 
+// The mic's AudioContext starts suspended until the first tap/keypress
+// anywhere on the page (Chrome autoplay policy) — getUserMedia opens the
+// mic, but the analyser hears silence until then. Say so plainly instead
+// of claiming "mic live" while it is still deaf.
+function crackCtxSuspended() {
+  try {
+    if (!crackDetector || !crackDetector.isRunning()) return false;
+    var tel = crackDetector.telemetry();
+    return !!(tel && tel.ctxState === "suspended");
+  } catch (e) { return false; }
+}
+function refreshCrackMicLabel() {
+  if (!crackDetector || !crackDetector.isRunning()) return;
+  if (!crackStatusEl) crackStatusEl = document.getElementById("crack-status");
+  if (!crackStatusEl) return;
+  var want = crackCtxSuspended()
+    ? "mic armed — tap anywhere once to start listening"
+    : "mic live — clap to test";
+  if (crackStatusEl.textContent !== want) crackStatusEl.textContent = want;
+}
+
 function crackStatusHandler(status) {
   // calibrating | on | denied | mic-gone | error | off
   if (status === "on") {
-    setCrackToggleUI(true, "mic live — clap to test");
+    setCrackToggleUI(true, "");
+    refreshCrackMicLabel();
     updateAudioMeter();
   } else if (status === "calibrating") {
     setCrackToggleUI(false, "stay quiet — calibrating…");
@@ -1524,14 +1597,30 @@ function crackStatusHandler(status) {
 
 document.getElementById("crack-toggle").addEventListener("click", function () {
   // Click = user gesture: satisfies the AudioContext autoplay policy.
+  // The choice persists — this is the only off switch, and it is an
+  // explicit one, never a silent default.
   if (crackDetector && crackDetector.isRunning()) {
     crackDetector.stop();
     crackDetector = null;
+    saveCrackPref(false);
     setCrackToggleUI(false, "");
     return;
   }
+  saveCrackPref(true);
   startCrackDetector();
 });
+
+// Arm the mic at boot when the preference says on (the default): a normal
+// session never silently runs without crack detection. Called once at the
+// bottom of this file, in parallel with the camera init.
+function maybeAutoStartCrack() {
+  if (!crackPrefDefaultOn()) {
+    setCrackToggleUI(false, "");
+    return false;
+  }
+  startCrackDetector();
+  return true;
+}
 
 // Bat calibration: learn the crack of Yancy's actual bats.
 // Flow: click "🏏 Calibrate bats" → hit 3 balls with Bat 1, clicking
@@ -1687,7 +1776,36 @@ swingLogEl.addEventListener("click", function (ev) {
   }
 });
 
+/* ------------------------------------------------------------------ */
+/* Auto-start: the session begins itself.                              */
+/* Yancy, 2026-12-10: "Most of this should be automatic now." The page */
+/* already opens the camera at load and the detector runs whenever the  */
+/* camera is live; the only manual step left was Start. Once the feed  */
+/* has PROVEN it is flowing (two different frame hashes — a frozen     */
+/* GoPro splash never proves flow), begin logging without a tap. The   */
+/* Stop button is the only manual control, and hitting it spends the   */
+/* auto-start for the rest of the page load, so it can never restart   */
+/* a session the user deliberately ended. A feed that never proves     */
+/* flow (a still picture so clean not one pixel changes) simply never  */
+/* auto-starts — the Start button stays as the manual fallback.        */
+/* ------------------------------------------------------------------ */
+var autoStartDone = false; // true once a session has started (auto or manual) or the user hit Stop
+function autoStartArmed() {
+  return !autoStartDone && !state.recording;
+}
+function shouldAutoStart() {
+  // Pure gate, unit-tested: live camera + proven flow + no session yet
+  // + auto-start not already spent.
+  return autoStartArmed() && cameraLive() && !!feedWatch.proven;
+}
+function maybeAutoStart() {
+  if (!shouldAutoStart()) return false;
+  startSession();
+  return true;
+}
+
 function startSession() {
+  autoStartDone = true; // a started session (auto or manual) spends the auto-start
   state.swings = [];
   // state.swingCount (live counter) keeps going — the TV shows every swing.
   state.sessionStart = Date.now();
@@ -1734,6 +1852,7 @@ function startSession() {
 }
 
 function stopSession() {
+  autoStartDone = true; // never auto-restart a session the user ended
   state.recording = false;
   // The clip ring keeps running while the camera is live (it started at
   // camera-live, not at Save) so the next Save has instant pre-roll.
@@ -2194,6 +2313,7 @@ window.SessionApp.onRemoteStream = function (stream) {
       try { state.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
     }
     state.stream = stream;
+    resetFeedWatch(); // the phone feed must prove flow from scratch, same as local
     watchStreamEnded(stream);
     video.srcObject = stream;
     playVideo();
@@ -2214,6 +2334,9 @@ window.SessionApp.onRemoteStream = function (stream) {
     setProfileWarning("Using the laptop calibration with the phone camera: numbers are approximate until you load the phone's own calibration export.");
     // Clip ring starts when the camera goes live (same as the local path).
     ensureClipRing();
+    // The detector + auto-start loop must run for the phone feed too —
+    // without this, a phone-only session never auto-started.
+    ensureLoop();
   };
   window.SessionApp.loadProfile = function (p) {
     if (!p || p.format !== "stadium-slugger/cage-calibration" ||
@@ -2288,5 +2411,11 @@ if (cameraWrap) cameraWrap.addEventListener("click", function () {
 // Default: this device's camera (previous behavior).
 selectLocal();
 refreshCameraUI();
+// Crack detect is on by default: arm the mic at boot, in parallel with
+// the camera, so a normal session never silently runs without it. First
+// run shows the browser's mic Allow prompt; the AudioContext stays
+// suspended until the first tap anywhere (autoplay policy) and the mic
+// status says so honestly until it does.
+maybeAutoStartCrack();
 
 })();
