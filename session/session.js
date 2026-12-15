@@ -1243,6 +1243,10 @@ function fmtLA(la, digits) {
 }
 
 function renderSwing(entry) {
+  if (pendingRadar && Math.abs(entry.time - pendingRadar.at) < 5000) {
+    entry.radarMph = pendingRadar.mph; entry.radarBasis = pendingRadar.basis;
+    pendingRadar = null;
+  }
   var empty = swingLogEl.querySelector(".empty");
   if (empty) empty.remove();
   var div = document.createElement("div");
@@ -2222,6 +2226,37 @@ function downloadSession() {
   // (2026-09-26: the old per-clip re-download loop here was silently blocked
   // by the browser — removed, not fixed).
 }
+
+
+/* Pocket Radar Smart Coach live reading (radar.js): measured mph attaches
+   to nearest swing within 5s, else held for next swing. Hitting mode:
+   readings are batted balls. */
+var pendingRadar = null;
+document.addEventListener("cage-radar", function (ev) {
+  var mph = ev.detail.mph, at = ev.detail.at;
+  mEV.textContent = mph + " mph";
+  var best = null, bestDt = 5000;
+  state.swings.forEach(function (e) {
+    var dt = Math.abs(e.time - at);
+    if (dt < bestDt) { bestDt = dt; best = e; }
+  });
+  if (best) {
+    best.radarMph = mph; best.radarBasis = ev.detail.basis;
+    var card = swingLogEl.querySelector('[data-swing-id="' + best.id + '"] .note');
+    if (card) card.textContent += " · Radar " + mph + " mph (measured)";
+    if (window.CageCast && CageCast.isConnected()) {
+      CageCast.swing({ n: best.id, exitVeloMph: mph,
+        launchAngleDeg: best.result && isFinite(best.result.launchAngleDeg) ? best.result.launchAngleDeg : null,
+        flight: null, at: new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) });
+    }
+  } else {
+    pendingRadar = { mph: mph, basis: ev.detail.basis, at: at };
+    if (window.CageCast && CageCast.isConnected()) {
+      CageCast.swing({ n: state.swingCount + 1, exitVeloMph: mph, launchAngleDeg: null,
+        flight: null, at: new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) });
+    }
+  }
+});
 
 btnStart.addEventListener("click", startSession);
 btnStop.addEventListener("click", stopSession);

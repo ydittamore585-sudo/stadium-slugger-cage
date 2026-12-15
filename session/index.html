@@ -15,6 +15,7 @@
   <header id="topbar">
     <h1><span class="slugger">STADIUM</span> SLUGGER <span class="page-tag">CAGE SESSION</span> <span id="build-tag-top" style="font-size:12px;font-weight:normal;opacity:.65" title="Build running on this device — both devices should match"></span></h1>
     <div id="session-status" class="status idle">Starting camera…</div>
+    <div id="radar-header" style="font-size:12px;opacity:.8"></div>
     <button id="btn-start" class="big">▶ Start Session</button>
     <button id="btn-stop" class="big hidden" disabled>■ Stop</button>
   </header>
@@ -37,6 +38,8 @@
     <div class="row" style="margin:10px 0">
       <button id="btn-mark" class="btn hidden" title="Log a swing manually — ground truth for detector tuning">✋ Mark swing</button>
       <button id="btn-cast" class="btn ghost" title="Cast to the TV">📺 Cast to TV</button>
+      <button id="btn-radar" class="btn ghost" title="Pair Pocket Radar Smart Coach over Bluetooth">📡 Connect Smart Coach</button>
+      <span id="radar-status" style="font-size:12px;opacity:.8"></span>
     </div>
   <div id="source-picker">
     <button id="src-local" class="src active">📷 This device's camera</button>
@@ -158,6 +161,7 @@
     <span id="crack-status" style="font-size:12px;opacity:.7;white-space:nowrap"></span>
   </div>
 
+  <pre id="radar-log" style="font-size:11px;opacity:.7;max-height:90px;overflow:auto"></pre>
   <div id="controls">
     <button id="btn-gopro-ble" title="Pair with the GoPro over Bluetooth — disconnect Quik first, camera takes one connection">🔵 Connect GoPro</button>
   </div>
@@ -214,7 +218,8 @@
 <script src="audio-crack.js?v=20260921o"></script>
 <script src="clip-assemble.js?v=20260923z"></script>
 <script src="ball-detect.js?v=20261004a"></script>
-<script src="session.js?v=20261210c"></script>
+<script src="session.js?v=20261214a"></script>
 <script src="gopro-bridge.js?v=20260919e"></script>
+<script src="radar.js?v=20261214a"></script>
 </body>
 </html>
