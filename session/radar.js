@@ -50,7 +50,7 @@
     }
     if (bytes.length === 1 && plausible(bytes[0]))
       return { mph: bytes[0], basis: "uint8" };
-    if (bytes.length >= 2) {
+    if (bytes.length === 2) { // uint16 guess only for exact 2-byte packets
       var le = bytes[0] | (bytes[1] << 8), be = (bytes[0] << 8) | bytes[1];
       if (plausible(le / 10)) return { mph: le / 10, basis: "uint16le/10" };
       if (plausible(be / 10)) return { mph: be / 10, basis: "uint16be/10" };
@@ -78,12 +78,39 @@
     });
     return out.join(",");
   }
+  function hexToBytes(s) {
+    var parts = String(s || "").trim().split(/\s+/).filter(Boolean);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var v = parseInt(parts[i], 16);
+      if (isNaN(v) || v < 0 || v > 255) return null;
+      out.push(v);
+    }
+    return out;
+  }
+  /* Native bridge (bridge/bridge.mjs on the laptop) sends JSON over
+     ws://127.0.0.1:8765: {type:"packet",ts,uuid,hex,mph?,basis?} and
+     {type:"status"|"services",...}. Returns a reading or null; the mph is
+     re-parsed from the raw hex here, never trusted blindly from the wire. */
+  function parseBridgeMessage(text) {
+    var msg;
+    try { msg = JSON.parse(text); } catch (e) { return null; }
+    if (!msg || msg.type !== "packet") return { kind: msg && msg.type, msg: msg };
+    var bytes = hexToBytes(msg.hex);
+    if (!bytes) return null;
+    var parsed = parsePacket(bytes);
+    return { kind: "packet", uuid: msg.uuid, raw: msg.hex,
+             at: msg.ts || Date.now(),
+             mph: parsed ? parsed.mph : null,
+             basis: parsed ? parsed.basis : null };
+  }
   var api = { parsePacket: parsePacket, hex: hex, SERVICES: SERVICES,
-              shortUuid: shortUuid, SKIP_SERVICES: SKIP_SERVICES };
+              shortUuid: shortUuid, SKIP_SERVICES: SKIP_SERVICES,
+              hexToBytes: hexToBytes, parseBridgeMessage: parseBridgeMessage };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   global.CageRadar = api;
 
-  var device = null, lastMph = null, wantConnected = false,
+  var device = null, lastMph = null, lastMphAt = 0, wantConnected = false,
       reconnects = 0, keepAlive = null, readableChar = null;
   var MAX_RECONNECT = 5;
   function el(id) { return document.getElementById(id); }
@@ -100,16 +127,60 @@
     } catch (e) {}
     if (p) p.textContent = (line + "\n" + p.textContent).slice(0, 4000);
   }
+  function emitReading(mph, basis, raw, at) {
+    var now = at || Date.now();
+    // Suppress only an immediate repeat of the same value (same swing
+    // re-notified); identical EV on a later swing still counts.
+    if (mph === lastMph && now - lastMphAt < 3000) return;
+    lastMph = mph; lastMphAt = now;
+    setStatus("📡 Smart Coach: " + mph + " mph (measured, " + basis + ")");
+    document.dispatchEvent(new CustomEvent("cage-radar", {
+      detail: { mph: mph, basis: basis, at: now, raw: raw }
+    }));
+  }
   function logPacket(uuid, bytes) {
     logLine(shortUuid(uuid) + "  " + hex(bytes));
     var parsed = parsePacket(bytes);
-    if (parsed && parsed.mph !== lastMph) {
-      lastMph = parsed.mph;
-      setStatus("📡 Smart Coach: " + parsed.mph + " mph (measured, " + parsed.basis + ")");
-      document.dispatchEvent(new CustomEvent("cage-radar", {
-        detail: { mph: parsed.mph, basis: parsed.basis, at: Date.now(), raw: hex(bytes) }
-      }));
-    }
+    if (parsed) emitReading(parsed.mph, parsed.basis, hex(bytes));
+  }
+
+  /* Native BLE bridge client. Auto-connects to the laptop bridge and
+     retries quietly; if no bridge is running the status line says so and
+     the Web Bluetooth button above still works exactly as before. */
+  var BRIDGE_URL = "ws://127.0.0.1:8765";
+  function setBridgeStatus(txt) {
+    var s = el("bridge-status"); if (s) s.textContent = txt;
+  }
+  function connectBridge() {
+    var ws;
+    try { ws = new WebSocket(BRIDGE_URL); }
+    catch (e) { setTimeout(connectBridge, 5000); return; }
+    ws.onopen = function () {
+      setBridgeStatus("🌉 Bridge: connected — waiting for Smart Coach…");
+      logLine("bridge connected " + BRIDGE_URL);
+    };
+    ws.onmessage = function (ev) {
+      var r = parseBridgeMessage(ev.data);
+      if (!r) return;
+      if (r.kind === "packet") {
+        logLine("bridge " + shortUuid(r.uuid) + "  " + r.raw);
+        if (r.mph) emitReading(r.mph, r.basis, r.raw, r.at);
+      } else if (r.kind === "status" && r.msg) {
+        setBridgeStatus("🌉 Bridge: " + r.msg.state +
+          (r.msg.detail ? " — " + r.msg.detail : ""));
+        logLine("bridge status " + r.msg.state + " " + (r.msg.detail || ""));
+      } else if (r.kind === "services" && r.msg) {
+        var names = (r.msg.services || []).map(function (s) { return shortUuid(s.uuid); });
+        setBridgeStatus("🌉 Bridge: " + (r.msg.device || "radar") + " — " +
+          names.length + " services [" + names.join(" ") + "]");
+        logLine("bridge services: " + names.join(" "));
+      }
+    };
+    ws.onclose = function () {
+      setBridgeStatus("🌉 Bridge: not running (start start-bridge.bat on the laptop)");
+      setTimeout(connectBridge, 5000);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -224,5 +295,6 @@
     var b = el("btn-radar");
     if (b) b.addEventListener("click", connect);
     if (!navigator.bluetooth) setStatus("📡 Smart Coach: Bluetooth needs Chrome/Opera");
+    connectBridge();
   });
 })(typeof window !== "undefined" ? window : this);

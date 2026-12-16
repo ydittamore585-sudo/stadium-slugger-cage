@@ -1,0 +1,1 @@
+{"dependencies":{"simplejsble":"1.5.1","ws":"^8.18.0"},"description":"Pocket Radar Smart Coach native BLE bridge -> ws://127.0.0.1:8765 for Cage Session page","engines":{"node":">=22"},"name":"smart-coach-bridge","private":true,"scripts":{"mock":"node bridge.mjs --mock","start":"node bridge.mjs","test":"node test-bridge.mjs"},"type":"module","version":"1.0.0"}
