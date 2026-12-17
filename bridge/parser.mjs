@@ -1,11 +1,23 @@
 /* Smart Coach packet parser — shared logic with session/radar.js.
-   Pocket Radar publishes no BLE protocol, so this only reports mph when a
-   value is literally encoded in the bytes (25–130), labeled with its basis.
-   Never fabricates a number. */
+ *
+ * Real protocol (reverse-engineered 2026-12-16 from Pocket Radar app
+ * v2.6.2, see protocol.mjs): post-auth packets are AES-128 encrypted;
+ * after decryption a speed packet is 16 bytes with [2]=1,[3]=0 and
+ * mph = byte13. The bridge sends the DECRYPTED hex to the page, so the
+ * page can re-verify mph from the bytes. Raw/encrypted 16-byte packets
+ * never produce mph here — no lone-byte guessing on protocol packets.
+ * Small generic encodings (ascii/uint8/uint16) remain only for the mock
+ * and non-Smart-Coach discovery traffic. Never fabricates a number. */
 export function plausible(mph) { return mph >= 25 && mph <= 130; }
 
 export function parsePacket(bytes) {
   if (!bytes || !bytes.length) return null;
+  if (bytes.length === 16) {
+    // Decrypted Smart Coach packet (f1.java): type 1/0, mph = byte13.
+    if (bytes[2] === 1 && bytes[3] === 0 && bytes[13] > 0)
+      return { mph: bytes[13] & 0xff, basis: "smartcoach-type1-byte13" };
+    return null;
+  }
   let text = "";
   for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
   const mm = text.match(/(\d{2,3}(?:\.\d)?)\s*(?:mph)?/i);
@@ -22,9 +34,6 @@ export function parsePacket(bytes) {
     if (plausible(le)) return { mph: le, basis: "uint16le" };
     if (plausible(be)) return { mph: be, basis: "uint16be" };
   }
-  const hits = [];
-  for (let j = 0; j < bytes.length; j++) if (plausible(bytes[j])) hits.push(bytes[j]);
-  if (hits.length === 1) return { mph: hits[0], basis: "lone-byte" };
   return null;
 }
 
@@ -32,7 +41,7 @@ export function hex(bytes) {
   return Array.from(bytes, (b) => ("0" + b.toString(16)).slice(-2)).join(" ");
 }
 
-export function packetMessage(serviceUuid, charUuid, bytes, ts = Date.now()) {
+export function packetMessage(serviceUuid, charUuid, bytes, ts = Date.now(), extra = {}) {
   const parsed = parsePacket(bytes);
   const msg = {
     type: "packet",
@@ -40,6 +49,7 @@ export function packetMessage(serviceUuid, charUuid, bytes, ts = Date.now()) {
     service: serviceUuid,
     uuid: charUuid,
     hex: hex(bytes),
+    ...extra,
   };
   if (parsed) { msg.mph = parsed.mph; msg.basis = parsed.basis; }
   return msg;

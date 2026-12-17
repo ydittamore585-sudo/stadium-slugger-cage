@@ -15,18 +15,22 @@ over `ws://127.0.0.1:8765`.
 3. Double-click **`start-bridge.bat`**. Leave that window open while you hit.
    - If Windows Firewall asks, allow it (it only listens on this computer,
      127.0.0.1, so the cage page can hear it).
-   - You should see it scan, find `SC-126`, connect, and list **all** its
-     services/characteristics. That list is the discovery payoff — the custom
-     speed service should finally be visible.
+   - You should see it scan, find `SC-126`, connect, run the handshake
+     (`[handshake] step 1/2 ok`, then `authenticated — session key OK`),
+     and start measuring in mph. The protocol was reverse-engineered
+     2026-12-16 from the official Pocket Radar Android app v2.6.2
+     (see `protocol.mjs`): the pairing password rides in the radar's
+     Bluetooth advertisement, then an AES-128 encrypted session.
+     Without that password the radar drops the link in ~1 second.
 4. Open the Cage Session page. In **Advanced — camera, sound & TV** the
    `🌉 Bridge:` line shows bridge/radar status. Take a swing: packets print in
    the bridge window, in the page's packet log, and a measured mph attaches
    to the nearest swing (same as the Bluetooth button path).
 
 Every run also writes a `packets-<date>.log` file in this folder with raw
-hex + timestamps. **If mph doesn't show on the first swing, send Snoop that
-log** — the raw bytes from a known-speed swing are what pin down the packet
-format. No number is ever shown unless it's literally in the bytes.
++ decrypted hex and timestamps. **If mph doesn't show, send Snoop that
+log.** Speed packets are decrypted type-1 packets with mph in byte 13,
+exactly as the official app parses them — no guessed numbers.
 
 ## Notes
 

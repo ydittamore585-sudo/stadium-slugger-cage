@@ -1,5 +1,9 @@
-/* Pocket Radar Smart Coach — live Web Bluetooth (discovery-first).
-   No public BLE protocol/UUIDs exist for SR1100 (checked 2026-12-14).
+/* Pocket Radar Smart Coach — live Web Bluetooth + native bridge.
+   Protocol reverse-engineered 2026-12-16 from Pocket Radar app v2.6.2:
+   service 6e0ffff0-19c8-039b-b046-b395e3a2a3b4, password in advertisement
+   manufacturer data, AES-128 session (bridge/protocol.mjs). Web Bluetooth
+   cannot read manufacturer data, so live mph comes via the bridge;
+   the button below remains discovery/diagnostics.
    Dec 14, 2026 field result: connected "SC-126, 2 services" then dropped
    immediately, repeatable. 2 services = GAP 0x1800 + GATT 0x1801 only:
    the radar's custom service was NOT in optionalServices, so Web Bluetooth
@@ -23,6 +27,7 @@
     "00005301-0000-0041-4c50-574953450000", // Dialog / Renesas serial (Codeless-ish)
     "569a1101-b87f-490c-92cb-11ba5ea5167c", // Cypress / Infineon custom
     "0000c0de-0000-1000-8000-00805f9b34fb",
+    "6e0ffff0-19c8-039b-b046-b395e3a2a3b4", // Smart Coach SR1100 legacy (app v2.6.2)
     "f000ffc0-0451-4000-b000-000000000000", // TI CC254x OAD-ish
     "0000180a-0000-1000-8000-00805f9b34fb",
     "0000180f-0000-1000-8000-00805f9b34fb",
@@ -41,6 +46,14 @@
   function plausible(mph) { return mph >= 25 && mph <= 130; }
   function parsePacket(bytes) {
     if (!bytes || !bytes.length) return null;
+    if (bytes.length === 16) {
+      // Decrypted Smart Coach packet (app v2.6.2 f1.java): type 1/0,
+      // mph = byte13. Bridge sends decrypted hex; raw encrypted
+      // 16-byte packets never produce mph (no lone-byte guessing).
+      if (bytes[2] === 1 && bytes[3] === 0 && bytes[13] > 0)
+        return { mph: bytes[13] & 0xff, basis: "smartcoach-type1-byte13" };
+      return null;
+    }
     var text = "";
     for (var i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
     var mm = text.match(/(\d{2,3}(?:\.\d)?)\s*(?:mph)?/i);
@@ -57,9 +70,6 @@
       if (plausible(le)) return { mph: le, basis: "uint16le" };
       if (plausible(be)) return { mph: be, basis: "uint16be" };
     }
-    var hits = [];
-    for (var j = 0; j < bytes.length; j++) if (plausible(bytes[j])) hits.push(bytes[j]);
-    if (hits.length === 1) return { mph: hits[0], basis: "lone-byte" };
     return null;
   }
   function hex(bytes) {

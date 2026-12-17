@@ -55,3 +55,25 @@ node test-math.mjs   # 19 checks: synthetic-camera DLT recovery, fail-closed pat
   The tracking stage must run MediaPipe-class lite models on-device, offline —
   WiFi is for casting, not tracking.
 - No accuracy claims vs HitTrax/Rapsodo until side-by-side validation exists.
+
+## Cage session with Smart Coach (live mph) — proven 2026-12-16
+
+Radar → native BLE bridge (laptop) → cage page → shed TV, all verified live
+(49/29/35/44/51/38/47 mph swings on page + TV).
+
+Start a session:
+1. Turn the Smart Coach on. Phone app must NOT be connected (force-stop it).
+2. Bridge auto-starts at laptop logon (`SmartCoachBridge` scheduled task,
+   `C:\Users\yditt\smart-coach-bridge\smart-coach-bridge\start-bridge.bat`).
+   If it's not running, double-click that .bat. See `bridge/README.md`.
+3. Open https://ydittamore585-sudo.github.io/stadium-slugger-cage/session/
+   (use the fresh `?fresh=` link Snoop hands you after a deploy).
+   Advanced drawer shows the `🌉 Bridge:` status line.
+4. Advanced → 📺 Cast to TV for the shed TV. Swing — measured mph attaches
+   to the swing on page and TV.
+5. Clear button next to Swing Log: tap once ("Tap again to clear"), tap
+   again — log, LAST EV/LA, and TV display all reset to 0.
+
+Protocol summary: `bridge/protocol.mjs` (reverse-engineered 2026-12-16 from
+Pocket Radar app v2.6.2 — advertisement password + AES-128 session, speed =
+decrypted type-1 packet byte 13 mph). Web Bluetooth alone cannot do this.

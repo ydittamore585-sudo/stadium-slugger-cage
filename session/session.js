@@ -1291,9 +1291,25 @@ swingLogEl.addEventListener("click", function (ev) {
 });
 
 // Wipe the slate: clears the log, pending clips, and the swing counter.
+// In-page two-tap confirm (2026-12-16): native confirm() can't be driven
+// remotely and left the TV showing the old count. First tap arms the
+// button ("Tap again to clear"), second tap within 4s clears page + TV.
+var clearArmTimer = null;
 document.getElementById("btn-clear-swings").addEventListener("click", function () {
+  var btn = this;
   if (!state.swings.length && !swingLogEl.querySelector(".swing-card")) return;
-  if (!window.confirm("Clear all swing entries? This can't be undone.")) return;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = "1";
+    btn.textContent = "Tap again to clear";
+    clearArmTimer = setTimeout(function () {
+      delete btn.dataset.armed;
+      btn.textContent = "Clear";
+    }, 4000);
+    return;
+  }
+  clearTimeout(clearArmTimer);
+  delete btn.dataset.armed;
+  btn.textContent = "Clear";
   state.swings = [];
   state.swingCount = 0;
   swingClips.length = 0;
@@ -1301,8 +1317,10 @@ document.getElementById("btn-clear-swings").addEventListener("click", function (
   mEV.textContent = "—";
   mLA.textContent = "—";
   swingLogEl.innerHTML = '<p class="empty">No swings yet. Take a cut.</p>';
-  // Reset the TV to a fresh session too (2026-09-24: Yancy asked for TV refresh on clear).
+  // Reset the TV display too (receiver onReset zeroes count/EV/LA) — a
+  // session-state message alone left the old count on screen.
   if (window.CageCast && CageCast.isConnected()) {
+    CageCast.reset();
     CageCast.session(cameraLive() ? 'live' : 'idle', 'New session');
   }
 });
