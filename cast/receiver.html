@@ -14,11 +14,13 @@
   left column stacks the data panels — LAST SWING, SESSION aggregates,
   PITCH ZONES — and a session stats bar runs full-width along the bottom.
   Stadium Slugger's own dark/amber identity throughout.
-  The field is ORIGINAL vector art drawn in code (drawField below: modern night game: skyline + upper-deck depth, soft blurred crowd
-  stands that bob and cheer on big hits, glass LED ribbon boards, a
-  modern glass scoreboard mirroring the real mph/LA/projected
-  numbers, LED light banks with haze, padded wall, gradient grass/dirt,
-  foul lines/poles, bases, mound, dugouts) by the same projector that
+  The field is ORIGINAL vector art drawn in code (drawField below:
+  video-game broadcast night game — skyline, suites, upper deck,
+  soft crowd that bobs/cheers, side stands along the foul lines,
+  players, textured grass/dirt, 3D padded wall, glass LED boards,
+  scoreboard + broadcast scorebug mirroring the real
+  mph/LA/projected numbers, light bloom/haze, backstop netting) by
+  the same projector that
   places the ball, so flight and field always agree. No photograph,
   logo, or copied art ships with this page (the Dec 11 composite photo
   was dropped Dec 16 2026 — generic drawn field only).
@@ -132,7 +134,30 @@
   #zone-grid .cell.zero { color:#3c4657; font-weight:600; }
   #zone-note { font-size:2vh; color:var(--dim); text-align:center; margin-top:1.4vh; }
   /* Field card (right) */
-  #field-card { justify-content:flex-start; overflow:hidden; }
+  #field-card { justify-content:flex-start; overflow:hidden; position:relative; }
+  /* Broadcast scorebug overlaying the field, video-game style. */
+  #scorebug {
+    position:absolute; left:1.4vw; bottom:7.5vh; z-index:5; pointer-events:none;
+    background:linear-gradient(100deg, rgba(4,12,24,.92), rgba(10,28,52,.82));
+    border:1px solid rgba(125,211,252,.45); border-left:6px solid var(--accent);
+    border-radius:1vh; padding:1vh 1.2vw 1.1vh;
+    box-shadow:0 1vh 3vh rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12);
+    clip-path:polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+    min-width:20vw; padding-right:2.2vw;
+  }
+  #bug-mode { font-size:1.8vh; font-weight:800; letter-spacing:.1em; white-space:nowrap; color:#7dd3fc; }
+  #bug-mode .live-dot { color:#ff4444; }
+  #bug-main { font-size:4.3vh; white-space:nowrap; font-weight:800; line-height:1.08; letter-spacing:.01em;
+    text-shadow:0 2px 10px rgba(0,0,0,.6); }
+  #bug-sub { font-size:2.1vh; font-weight:700; letter-spacing:.12em; color:var(--accent); }
+  /* Subtle broadcast camera push while the ball is in the air. */
+  #field { transform-origin:50% 36%; }
+  body.flight #field { animation:cameraPush 2.1s ease-out forwards; }
+  @keyframes cameraPush {
+    0% { transform:scale(1) translateY(0); }
+    100% { transform:scale(1.045) translateY(-5px); }
+  }
+  #state.live::before { content:'● '; color:#ff4444; }
   #field-card svg { flex:1; min-height:0; width:100%; height:100%; display:block; }
   /* Stadium atmosphere: crowd tiers idle-bob as three whole groups
      (one transform each — cheap on the TV), and bounce hard for a
@@ -263,15 +288,27 @@
       <!-- Settled landing dots from earlier swings (drawn by JS) -->
       <g id="spray"></g>
       <!-- Flight streak: revealed path + comet trail + ball (drawn by JS) -->
-      <polyline id="trail-line" fill="none" stroke="#ffd75e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+      <ellipse id="ball-shadow" rx="9" ry="3.2" fill="#000000" opacity="0"/>
+      <polyline id="trail-glow" fill="none" stroke="#ffb020" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" opacity="0" filter="url(#soft2)"/>
+      <polyline id="trail-line" fill="none" stroke="url(#trailG)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
       <g id="comet"></g>
       <circle id="pulse1" r="8" fill="none" stroke="#ffb020" stroke-width="3" opacity="0"/>
       <circle id="pulse2" r="8" fill="none" stroke="#ffb020" stroke-width="2" opacity="0"/>
-      <circle id="ball" r="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5" opacity="0"/>
+      <g id="ball-g" opacity="0">
+        <circle r="12" fill="url(#glow)"/>
+        <circle id="ball" r="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+        <path d="M-4.5,-5.5 Q-1,0 -4.5,5.5 M4.5,-5.5 Q1,0 4.5,5.5" fill="none" stroke="#dc2626" stroke-width="1.1" stroke-dasharray="2 1.6"/>
+      </g>
       <!-- Landing marker (drawn by JS) -->
+      <circle id="landing-ring" r="14" fill="none" stroke="#ffffff" stroke-width="2" opacity="0"/>
       <circle id="landing" r="8" fill="#ff4444" stroke="#ffffff" stroke-width="1.5" opacity="0"/>
-      <text id="dist-label" x="280" y="50" text-anchor="middle" fill="#ffb020" font-size="20" font-weight="bold" opacity="0">-- ft</text>
+      <text id="dist-label" x="280" y="50" text-anchor="middle" fill="#ffb020" stroke="#04101f" stroke-width="4" paint-order="stroke" font-size="20" font-weight="bold" opacity="0">-- ft</text>
     </svg>
+    <div id="scorebug">
+      <div id="bug-mode"><span class="live-dot">●</span> STADIUM SLUGGER · HITTING</div>
+      <div id="bug-main">READY</div>
+      <div id="bug-sub">BALL FLIGHT LIVE</div>
+    </div>
     <div id="traj-info" style="margin-top:1vh;font-size:2.2vh;color:var(--dim);text-align:center;">
       Waiting for swing data...
     </div>
@@ -287,7 +324,7 @@
 </div>
 
 <footer>
-  <span id="build">cast build 20261216h</span>
+  <span id="build">cast build 20261217a</span>
   <button id="refresh" type="button">Refresh</button>
 </footer>
 
@@ -352,6 +389,8 @@
     if (typeof boardHasSwing !== 'undefined' && !boardHasSwing) {
       var bs = el('board-sub');
       if (bs) bs.textContent = p ? 'PITCHING' : 'HITTING';
+      var bm = el('bug-mode');
+      if (bm) bm.innerHTML = '<span class="live-dot">●</span> STADIUM SLUGGER · ' + (p ? 'PITCHING' : 'HITTING');
     }
     renderAggregates();
   }
@@ -475,6 +514,7 @@
   function updateBoard(msg) {
     var main = el('board-main'), sub = el('board-sub');
     if (!main || !sub) return;
+    updateBug(msg);
     boardHasSwing = true;
     var p = msgMode(msg) === 'pitching';
     if (msg.verdict) {
@@ -508,6 +548,33 @@
       }, 2500);
     }
   }
+  // Broadcast scorebug mirrors the same real numbers as the panels.
+  function updateBug(msg) {
+    var mode = el('bug-mode'), main = el('bug-main'), sub = el('bug-sub');
+    if (!mode || !main || !sub) return;
+    var p = msgMode(msg) === 'pitching';
+    mode.innerHTML = '<span class="live-dot">●</span> STADIUM SLUGGER · ' + (p ? 'PITCHING' : 'HITTING');
+    if (msg.verdict) {
+      main.textContent = msg.verdict;
+      sub.textContent = (p ? 'PITCH ' : 'SWING ') + (typeof msg.n === 'number' ? msg.n : '–');
+      return;
+    }
+    var ev = (typeof msg.exitVeloMph === 'number' && isFinite(msg.exitVeloMph))
+      ? Math.round(msg.exitVeloMph) + ' MPH' : '-- MPH';
+    if (p) {
+      main.textContent = ev;
+      sub.textContent = 'PITCH SPEED · PITCH ' + (typeof msg.n === 'number' ? msg.n : '–');
+    } else if (msg.flight && validFlight(msg.flight)) {
+      var la = (typeof msg.launchAngleDeg === 'number' && isFinite(msg.launchAngleDeg))
+        ? ' · ' + Math.round(msg.launchAngleDeg) + '°' : '';
+      main.textContent = ev + la;
+      sub.textContent = Math.round(msg.flight.distanceFt) + ' FT PROJECTED · SWING ' +
+        (typeof msg.n === 'number' ? msg.n : '–');
+    } else {
+      main.textContent = ev;
+      sub.textContent = 'EXIT VELO · SWING ' + (typeof msg.n === 'number' ? msg.n : '–');
+    }
+  }
   function resetBoard() {
     boardHasSwing = false;
     document.body.classList.remove('cheer');
@@ -515,6 +582,11 @@
     var main = el('board-main'), sub = el('board-sub');
     if (main) main.textContent = 'READY';
     if (sub) sub.textContent = currentMode === 'pitching' ? 'PITCHING' : 'HITTING';
+    var bm = el('bug-mode'), bmain = el('bug-main'), bsub = el('bug-sub');
+    if (bm) bm.innerHTML = '<span class="live-dot">●</span> STADIUM SLUGGER · ' +
+      (currentMode === 'pitching' ? 'PITCHING' : 'HITTING');
+    if (bmain) bmain.textContent = 'READY';
+    if (bsub) bsub.textContent = 'BALL FLIGHT LIVE';
   }
 
   function onSwing(msg) {
@@ -573,6 +645,7 @@
     el('spray').innerHTML = '';
     hideFlightLayers();
     el('landing').setAttribute('opacity', '0');
+    el('landing-ring').setAttribute('opacity', '0');
     el('dist-label').setAttribute('opacity', '0');
     el('traj-info').textContent = currentMode === 'pitching'
       ? 'Waiting for pitch data...' : 'Waiting for swing data...';
@@ -811,6 +884,123 @@
         '<rect x="' + (p.x - 4) + '" y="' + (p.y - 3) + '" width="8" height="6" rx="1" fill="#ffffff"/>';
     };
     var wallY = P(WALL_M, 0).y;
+    // --- Video-game depth layers (original art) ---
+    // Suite/club level: glass band with lit windows above the stands.
+    var suites = '<rect x="0" y="40" width="560" height="11" fill="url(#glassG)" opacity="0.95"/>';
+    for (var swx = 6; swx < 552; swx += 17) {
+      if (swx > 192 && swx < 368) continue;
+      suites += '<rect x="' + swx + '" y="42.5" width="12" height="6" rx="1" fill="' +
+        (rnd() < 0.6 ? '#ffd9a0' : '#9fd8f5') + '" opacity="' + (0.35 + rnd() * 0.45).toFixed(2) + '"/>';
+    }
+    suites += '<rect x="0" y="50" width="560" height="2" fill="url(#ledG)" opacity="0.8"/>';
+    // Side stands wedges along both foul lines: tiered crowd mass,
+    // converging rails, angled LED ribbon — fills foul territory with
+    // stadium depth instead of flat green.
+    var sideStand = function (flip) {
+      var X = function (x) { return flip ? 560 - x : x; };
+      var pole = flip ? rfPole : lfPole;
+      var s = '<polygon points="' + X(0) + ',103 ' + pole.x + ',' + pole.y + ' ' +
+        plate.x + ',' + plate.y + ' ' + X(196) + ',400 ' + X(0) + ',400" fill="url(#standsSideG)"/>' +
+        '<polygon points="' + X(0) + ',103 ' + pole.x + ',' + pole.y + ' ' +
+        plate.x + ',' + plate.y + ' ' + X(196) + ',400 ' + X(0) + ',400" fill="url(#crowdTex)" opacity="0.8" filter="url(#soft)"/>' +
+        '<polygon points="' + X(0) + ',103 ' + pole.x + ',' + pole.y + ' ' + X(0) + ',' + pole.y +
+        '" fill="url(#standsSideG)"/>' +
+        '<polygon points="' + X(0) + ',103 ' + pole.x + ',' + pole.y + ' ' + X(0) + ',' + pole.y +
+        '" fill="url(#crowdTex)" opacity="0.8" filter="url(#soft)"/>';
+      for (var ti = 1; ti <= 4; ti++) {
+        var k = ti / 5;
+        s += '<line x1="' + X(0) + '" y1="' + (103 + 297 * k) + '" x2="' +
+          (pole.x + (plate.x - pole.x) * k).toFixed(1) + '" y2="' +
+          (pole.y + (plate.y - pole.y) * k).toFixed(1) +
+          '" stroke="#000000" stroke-width="5" opacity="0.22"/>';
+      }
+      s += '<polygon points="' + X(0) + ',196 ' + X(150) + ',252 ' + X(150) + ',266 ' +
+        X(0) + ',216" fill="url(#ledG)" opacity="0.9"/>' +
+        '<text x="' + X(72) + '" y="238" text-anchor="middle" fill="#06283d" font-size="10" ' +
+        'font-weight="800" letter-spacing="2" transform="rotate(' + (flip ? -17 : 17) +
+        ' ' + X(72) + ' 238)">BALL FLIGHT LIVE</text>';
+      return s;
+    };
+    var sideStands = sideStand(false) + sideStand(true);
+    // Foreground behind the plate: dirt circle, grass apron, backstop
+    // netting — the broadcast camera sits right behind it.
+    var foreground =
+      '<polygon points="196,400 232,306 330,306 366,400" fill="#1d7a3c"/>' +
+      '<polygon points="196,400 232,306 330,306 366,400" fill="url(#grassTex)"/>' +
+      '<ellipse cx="281" cy="336" rx="80" ry="24" fill="url(#dirtG)"/>' +
+      '<ellipse cx="281" cy="336" rx="80" ry="24" fill="url(#dirtTex)"/>' +
+      '<polygon points="150,400 214,318 348,318 412,400" fill="url(#netTex)" opacity="0.5"/>' +
+      '<line x1="214" y1="318" x2="348" y2="318" stroke="#cbd5e1" stroke-width="2" opacity="0.35"/>';
+    // Grass/dirt texture + mow arcs + extra light pools.
+    var mowArcs = '';
+    [[16, 30], [44, 58], [72, 86]].forEach(function (band) {
+      mowArcs += '<polygon points="' + arc(band[1], -45, 45, 3)
+        .concat(arc(band[0], -45, 45, 3).reverse()).join(' ') +
+        '" fill="#ffffff" opacity="0.035"/>';
+    });
+    var fieldTexture =
+      '<polygon points="' + grass + '" fill="url(#grassTex)"/>' + mowArcs +
+      '<ellipse cx="150" cy="180" rx="120" ry="55" fill="url(#pool)"/>' +
+      '<ellipse cx="415" cy="180" rx="120" ry="55" fill="url(#pool)"/>' +
+      '<rect x="0" y="86" width="560" height="34" fill="url(#hazeG)"/>';
+    // 3D outfield wall: padded panels with a top face + generic signage.
+    var wallTop = arc(WALL_M, -45, 45, 3).map(function (s) {
+      var q = s.split(','); return q[0] + ',' + (parseFloat(q[1]) - 9).toFixed(1);
+    });
+    var wall3d =
+      '<polygon points="' + wallTop.join(' ') + ' ' +
+      arc(WALL_M, -45, 45, 3).reverse().join(' ') + '" fill="url(#wallG)"/>' +
+      '<polyline points="' + wallTop.join(' ') + '" fill="none" stroke="#ffd75e" stroke-width="2.5"/>' +
+      '<text x="150" y="124" text-anchor="middle" fill="#d9f99d" font-size="9" ' +
+      'font-weight="800" letter-spacing="3" opacity="0.75">SLUGGER</text>' +
+      '<text x="412" y="124" text-anchor="middle" fill="#d9f99d" font-size="9" ' +
+      'font-weight="800" letter-spacing="3" opacity="0.75">SLUGGER</text>';
+    // Players: original silhouettes with shadows — batter, catcher,
+    // pitcher, infielders, outfielders. Home white, away navy.
+    var player = function (x, y, s, jersey, flip) {
+      var d = flip ? -1 : 1;
+      return '<g transform="translate(' + x + ',' + y + ') scale(' + (s * d) + ',' + s + ')">' +
+        '<ellipse cx="2" cy="1" rx="11" ry="3" fill="#000000" opacity="0.3"/>' +
+        '<path d="M-3,0 L-2,-13 L2,-13 L4,0 L1,0 L0,-8 L-1,0 Z" fill="#e2e8f0"/>' +
+        '<path d="M-4,-13 L-3,-24 Q0,-27 4,-24 L5,-13 Q0,-11 -4,-13 Z" fill="' + jersey + '"/>' +
+        '<path d="M3,-23 L10,-17 L8,-14 L3,-18 Z" fill="' + jersey + '"/>' +
+        '<circle cx="0" cy="-29" r="4" fill="#d9a066"/>' +
+        '<path d="M-4.5,-30 Q0,-35 4.5,-30 L8,-29 L4,-27.5 L-4,-27.5 Z" fill="#12294d"/>' +
+        '</g>';
+    };
+    var ss = P(30, -9), sb = P(30, 9), lfo = P(72, -34), cfo = P(80, 0), rfo = P(72, 34);
+    var players =
+      player(lfo.x, lfo.y, 0.62, '#f8fafc', false) + player(cfo.x, cfo.y, 0.58, '#f8fafc', false) +
+      player(rfo.x, rfo.y, 0.62, '#f8fafc', true) +
+      player(ss.x, ss.y, 0.8, '#f8fafc', false) + player(sb.x, sb.y, 0.8, '#f8fafc', true) +
+      player(b3.x - 16, b3.y - 4, 0.85, '#f8fafc', false) +
+      player(b1.x + 16, b1.y - 4, 0.85, '#f8fafc', true) +
+      // Pitcher on the mound, mid-delivery lean.
+      '<g transform="translate(' + mound.x + ',' + (mound.y - 2) + ') scale(0.95)">' +
+      '<ellipse cx="3" cy="2" rx="13" ry="3.5" fill="#000000" opacity="0.3"/>' +
+      '<path d="M-4,0 L-1,-14 L3,-14 L7,0 L3.5,0 L1,-8 L-1,0 Z" fill="#e2e8f0"/>' +
+      '<path d="M-4,-14 L-2,-26 Q2,-29 6,-25 L5,-14 Q0,-12 -4,-14 Z" fill="#f8fafc"/>' +
+      '<path d="M5,-25 L13,-31 L15,-28 L7,-20 Z" fill="#f8fafc"/>' +
+      '<circle cx="2" cy="-31" r="4.2" fill="#d9a066"/>' +
+      '<path d="M-2.5,-32 Q2,-37 6.5,-32 L10,-31 L6,-29.5 L-2,-29.5 Z" fill="#12294d"/></g>' +
+      // Catcher crouched behind the plate.
+      '<g transform="translate(' + plate.x + ',' + (plate.y + 24) + ') scale(1.05)">' +
+      '<ellipse cx="2" cy="2" rx="15" ry="4" fill="#000000" opacity="0.32"/>' +
+      '<ellipse cx="0" cy="-8" rx="14" ry="9" fill="#12294d"/>' +
+      '<ellipse cx="-11" cy="-2" rx="6" ry="4" fill="#1e3a5f"/><ellipse cx="11" cy="-2" rx="6" ry="4" fill="#1e3a5f"/>' +
+      '<circle cx="0" cy="-20" r="5" fill="#1e3a5f"/>' +
+      '<path d="M-5,-21 L5,-21 L4,-15 L-4,-15 Z" fill="#0b1220" opacity="0.8"/>' +
+      '<ellipse cx="13" cy="-12" rx="5" ry="6" fill="#7c4a21"/></g>' +
+      // Batter in the box, bat cocked — foreground hero silhouette.
+      '<g transform="translate(' + (plate.x - 34) + ',' + (plate.y + 26) + ') scale(1.55)">' +
+      '<ellipse cx="4" cy="2" rx="15" ry="4" fill="#000000" opacity="0.35"/>' +
+      '<path d="M-6,0 L-3,-16 L3,-16 L8,0 L4,0 L1,-10 L-2,0 Z" fill="#e2e8f0"/>' +
+      '<path d="M-5,-16 L-4,-30 Q1,-34 6,-30 L7,-16 Q1,-13 -5,-16 Z" fill="#12294d"/>' +
+      '<text x="1" y="-20" text-anchor="middle" fill="#ffffff" font-size="8" font-weight="800">7</text>' +
+      '<path d="M5,-29 L13,-24 L11,-20 L4,-24 Z" fill="#12294d"/>' +
+      '<circle cx="1" cy="-37" r="4.6" fill="#d9a066"/>' +
+      '<path d="M-4,-38 Q1,-44 6,-38 L10,-37 L5,-35 L-3,-35 Z" fill="#0b1e3a"/>' +
+      '<line x1="12" y1="-23" x2="1" y2="-50" stroke="#c98d4b" stroke-width="3.4" stroke-linecap="round"/></g>';
     el('field-bg').innerHTML =
       '<defs>' +
       '<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
@@ -852,11 +1042,34 @@
       '<feGaussianBlur stdDeviation="1.1"/></filter>' +
       '<filter id="soft2" x="-40%" y="-40%" width="180%" height="180%">' +
       '<feGaussianBlur stdDeviation="3"/></filter>' +
+      '<linearGradient id="standsSideG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#16263f"/><stop offset="1" stop-color="#070f1e"/></linearGradient>' +
+      '<linearGradient id="hazeG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#dbeafe" stop-opacity="0.20"/>' +
+      '<stop offset="1" stop-color="#dbeafe" stop-opacity="0"/></linearGradient>' +
+      '<linearGradient id="trailG" x1="0" y1="1" x2="0" y2="0">' +
+      '<stop offset="0" stop-color="#ffb020"/><stop offset="0.7" stop-color="#ffd75e"/>' +
+      '<stop offset="1" stop-color="#ffffff"/></linearGradient>' +
+      '<pattern id="grassTex" width="16" height="12" patternUnits="userSpaceOnUse">' +
+      '<path d="M3,11 L4,5 M8,12 L9,6 M13,11 L12,5" stroke="#ffffff" stroke-width="1" opacity="0.035"/>' +
+      '<path d="M6,12 L5,7 M15,12 L14,7" stroke="#052e16" stroke-width="1" opacity="0.08"/></pattern>' +
+      '<pattern id="dirtTex" width="13" height="11" patternUnits="userSpaceOnUse">' +
+      '<circle cx="3" cy="3" r="1.1" fill="#5b3a1e" opacity="0.35"/>' +
+      '<circle cx="9" cy="8" r="1.3" fill="#e7c493" opacity="0.3"/>' +
+      '<circle cx="11" cy="2" r="0.8" fill="#5b3a1e" opacity="0.3"/></pattern>' +
+      '<pattern id="crowdTex" width="11" height="9" patternUnits="userSpaceOnUse">' +
+      '<ellipse cx="2.5" cy="4" rx="1.9" ry="2.3" fill="#8d99ae" opacity="0.30"/>' +
+      '<ellipse cx="8" cy="2.5" rx="1.7" ry="2" fill="#6f7f96" opacity="0.28"/>' +
+      '<ellipse cx="6" cy="7.5" rx="1.9" ry="2.1" fill="#9a8a7a" opacity="0.25"/>' +
+      '<ellipse cx="10.5" cy="8" rx="1.6" ry="1.9" fill="#7d8f83" opacity="0.27"/></pattern>' +
+      '<pattern id="netTex" width="11" height="11" patternUnits="userSpaceOnUse">' +
+      '<path d="M0,11 L11,0 M-3,3 L3,-3 M8,14 L14,8" stroke="#e2e8f0" stroke-width="0.7" opacity="0.28"/>' +
+      '<path d="M0,0 L11,11 M-3,8 L3,14 M8,-3 L14,3" stroke="#e2e8f0" stroke-width="0.7" opacity="0.28"/></pattern>' +
       '</defs>' +
       '<rect x="0" y="0" width="560" height="400" fill="url(#sky)"/>' + stars +
       '<circle cx="372" cy="13" r="7" fill="#e8edf5" opacity="0.8"/>' +
       '<ellipse cx="280" cy="54" rx="300" ry="26" fill="#38bdf8" opacity="0.10" filter="url(#soft2)"/>' +
-      skyline +
+      skyline + suites +
       // Upper-deck canopy wings + truss depth at both corners.
       '<polygon points="0,38 150,50 150,58 0,52" fill="#0d1c33" opacity="0.95"/>' +
       '<polygon points="560,38 410,50 410,58 560,52" fill="#0d1c33" opacity="0.95"/>' +
@@ -870,20 +1083,24 @@
       '<line x1="0" y1="82" x2="560" y2="82" stroke="#000000" stroke-width="3" opacity="0.28"/>' +
       ledBoard(10, 'STADIUM', 'CAGE EDITION') + ledBoard(406, 'SLUGGER', 'BALL FLIGHT LIVE') +
       scoreboard + towers + ribbon +
-      '<rect x="0" y="103" width="560" height="297" fill="#12512a"/>' +
-      '<polygon points="' + grass + '" fill="url(#grassG)"/>' + checker + stripes +
+      '<rect x="0" y="103" width="560" height="297" fill="#12512a"/>' + sideStands + foreground +
+      '<polygon points="' + grass + '" fill="url(#grassG)"/>' + checker + stripes + fieldTexture +
       '<ellipse cx="280" cy="215" rx="265" ry="125" fill="url(#pool)"/>' +
       '<polygon points="' + track + '" fill="url(#dirtG)"/>' +
+      '<polygon points="' + track + '" fill="url(#dirtTex)"/>' +
       '<polyline points="' + arc(WALL_M, -45, 45, 3).join(' ') +
       '" fill="none" stroke="#082c16" stroke-width="12"/>' +
       '<polyline points="' + arc(WALL_M, -45, 45, 3).join(' ') +
-      '" fill="none" stroke="url(#wallG)" stroke-width="12" stroke-dasharray="24 3" opacity="0.96"/>' +
-      '<polyline points="' + arc(WALL_M + 0.9, -45, 45, 3).join(' ') +
-      '" fill="none" stroke="#ffd75e" stroke-width="2.5"/>' +
+      '" fill="none" stroke="url(#wallG)" stroke-width="12" stroke-dasharray="24 3" opacity="0.96"/>' + wall3d +
+
       '<text x="280" y="' + (wallY + 4) + '" text-anchor="middle" fill="#ffffff" stroke="#0d3d1e" ' +
       'stroke-width="3" paint-order="stroke" font-size="12" font-weight="bold">320</text>' +
       '<polygon points="' + diamond + '" fill="url(#dirtG)"/>' +
+      '<polygon points="' + diamond + '" fill="url(#dirtTex)"/>' +
       '<polygon points="' + inner + '" fill="#2e9e4f"/>' +
+      '<polygon points="' + inner + '" fill="url(#grassTex)"/>' +
+      '<polyline points="' + pt(plate) + ' ' + pt(b1) + ' ' + pt(b2) + ' ' + pt(b3) + ' ' + pt(plate) +
+      '" fill="none" stroke="#b57f4a" stroke-width="7" opacity="0.55"/>' +
       '<ellipse cx="' + (mound.x + 3) + '" cy="' + (mound.y + 4) + '" rx="27" ry="9" fill="#000000" opacity="0.2" filter="url(#soft)"/>' +
       '<ellipse cx="' + mound.x + '" cy="' + mound.y + '" rx="26" ry="9" fill="url(#dirtG)"/>' +
       '<ellipse cx="' + (plate.x + 3) + '" cy="' + (plate.y + 8) + '" rx="35" ry="11" fill="#000000" opacity="0.2" filter="url(#soft)"/>' +
@@ -906,7 +1123,7 @@
       '<polygon points="' + (plate.x - 7) + ',' + plate.y + ' ' + (plate.x + 7) + ',' + plate.y +
       ' ' + (plate.x + 7) + ',' + (plate.y + 6) + ' ' + plate.x + ',' + (plate.y + 11) +
       ' ' + (plate.x - 7) + ',' + (plate.y + 6) + '" fill="#ffffff"/>' +
-      beams + dugout(false) + dugout(true) +
+      players + beams + dugout(false) + dugout(true) +
       '<rect x="0" y="0" width="560" height="400" fill="url(#vignette)"/>';
   }
   drawField();
@@ -935,11 +1152,14 @@
 
   function cancelFlight() {
     if (flightRaf !== null) { cancelAnimationFrame(flightRaf); flightRaf = null; }
+    document.body.classList.remove('flight');
   }
 
   function hideFlightLayers() {
     el('trail-line').setAttribute('opacity', '0');
-    el('ball').setAttribute('opacity', '0');
+    el('trail-glow').setAttribute('opacity', '0');
+    el('ball-g').setAttribute('opacity', '0');
+    el('ball-shadow').setAttribute('opacity', '0');
     el('pulse1').setAttribute('opacity', '0');
     el('pulse2').setAttribute('opacity', '0');
     el('comet').innerHTML = '';
@@ -975,7 +1195,9 @@
     }
 
     // The previous settle marker clears while the new ball is in the air.
+    document.body.classList.add('flight');
     el('landing').setAttribute('opacity', '0');
+    el('landing-ring').setAttribute('opacity', '0');
     el('dist-label').setAttribute('opacity', '0');
     el('pulse1').setAttribute('opacity', '0');
     el('pulse2').setAttribute('opacity', '0');
@@ -1009,7 +1231,18 @@
     pts.push(pose.x.toFixed(1) + ',' + (pose.y - pose.lift).toFixed(1));
     var trail = el('trail-line');
     trail.setAttribute('points', pts.join(' '));
-    trail.setAttribute('opacity', '0.9');
+    trail.setAttribute('opacity', '0.95');
+    var tglow = el('trail-glow');
+    tglow.setAttribute('points', pts.join(' '));
+    tglow.setAttribute('opacity', '0.35');
+    // Ground shadow tracks under the ball, fading/shrinking with height.
+    var sh = el('ball-shadow');
+    var shK = Math.max(0.25, 1 - pose.lift / 190);
+    sh.setAttribute('cx', pose.x + pose.lift * 0.12);
+    sh.setAttribute('cy', pose.y + 3);
+    sh.setAttribute('rx', (9 * shK * pose.r / 7).toFixed(1));
+    sh.setAttribute('ry', (3.2 * shK * pose.r / 7).toFixed(1));
+    sh.setAttribute('opacity', (0.42 * shK).toFixed(2));
 
     for (var k = 0; k < cometDots.length; k++) {
       var back = Math.max(0, pose.index - (k + 1) * 2);
@@ -1021,11 +1254,10 @@
       dot.setAttribute('opacity', (0.55 * (1 - k / cometDots.length)).toFixed(2));
     }
 
-    var ball = el('ball');
-    ball.setAttribute('cx', pose.x);
-    ball.setAttribute('cy', pose.y - pose.lift);
-    ball.setAttribute('r', pose.r);
-    ball.setAttribute('opacity', '1');
+    var ballG = el('ball-g');
+    ballG.setAttribute('transform', 'translate(' + pose.x.toFixed(1) + ',' +
+      (pose.y - pose.lift).toFixed(1) + ') scale(' + (pose.r / 7).toFixed(3) + ')');
+    ballG.setAttribute('opacity', '1');
   }
 
   function drawPulse(f, pathSvg, landingSvg, t, cometDots) {
@@ -1042,12 +1274,17 @@
   }
 
   function settleFlight(f, landingSvg) {
+    document.body.classList.remove('flight');
     hideFlightLayers();
 
     var landing = el('landing');
     landing.setAttribute('cx', landingSvg.x);
     landing.setAttribute('cy', landingSvg.y);
     landing.setAttribute('opacity', '1');
+    var lring = el('landing-ring');
+    lring.setAttribute('cx', landingSvg.x);
+    lring.setAttribute('cy', landingSvg.y);
+    lring.setAttribute('opacity', '0.9');
 
     var label = el('dist-label');
     label.textContent = Math.round(f.distanceFt) + ' ft projected';

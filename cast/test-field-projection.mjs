@@ -180,10 +180,10 @@ check(balanced, 'field SVG tags balance');
 check(inlineJs.includes("if (msg.flight && msg.mode !== 'pitching') onFlight(msg)"),
   'flight only animates with payload, never pitching');
 check(html.includes('projected'), 'landing labeled projected');
-check(html.includes('cast build 20261216h'), 'footer build tag bumped to 20261216h');
+check(html.includes('cast build 20261217a'), 'footer build tag bumped to 20261217a');
 check(html.includes('Waiting for swing data...'), 'waiting state text intact');
 
-// --- 9. Stadium atmosphere (build 20261216h) ------------------------------
+// --- 9. Stadium atmosphere (build 20261217a) ------------------------------
 check(html.includes('crowd-tier') && html.includes('@keyframes crowdCheer'),
   'crowd tiers + cheer animation present');
 check(html.includes('id="board-main"') && html.includes('id="board-sub"'),
@@ -195,7 +195,7 @@ check(inlineJs.includes("document.body.classList.add('cheer')"),
 check(html.includes('STADIUM') && html.includes('SLUGGER') && html.includes('lamp-glow'),
   'generic signage + glowing light towers present');
 check(!/busch|cardinals|mlb/i.test(html), 'no copyrighted team/league references');
-// Modern flip (20261216h): soft crowd, LED/glass boards, depth — no retro pixels/bunting.
+// Modern flip (20261217a): soft crowd, LED/glass boards, depth — no retro pixels/bunting.
 check(html.includes('filter="url(#soft)"') && html.includes('<ellipse cx="') ,
   'soft blurred crowd silhouettes present');
 check(html.includes('ledBoard') && html.includes('url(#ledG)') && html.includes('BALL FLIGHT LIVE'),
@@ -204,6 +204,14 @@ check(html.includes('skyline') && html.includes('url(#vignette)') && html.includ
   'skyline depth + vignette + light haze present');
 check(!html.includes('bunting') && !html.includes('buntCols'),
   'retro bunting removed');
+
+// Video-game broadcast look (20261217a): scorebug, players, depth layers.
+check(html.includes('id="scorebug"') && html.includes('id="bug-main"'), 'broadcast scorebug present');
+check(inlineJs.includes('function updateBug(msg)') && inlineJs.includes('updateBug(msg);'), 'scorebug wired to swing pushes');
+check(html.includes('sideStand') && html.includes('suites') && html.includes('crowdTex'), 'side stands + suites + crowd texture present');
+check(html.includes('var players') && html.includes('netTex'), 'players + backstop netting present');
+check(html.includes('id="ball-shadow"') && html.includes('id="trail-glow"') && html.includes('cameraPush'), 'ball shadow + trail glow + camera push present');
+check(html.includes('grassTex') && html.includes('dirtTex') && html.includes('wall3d'), 'field textures + 3D wall present');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
