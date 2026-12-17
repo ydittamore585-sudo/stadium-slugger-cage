@@ -1206,6 +1206,7 @@ function logSwing(manual, ps) {
   }
   ballPromise.then(function (trail) {
     var result = analyzeSwing(trail, ballDiag);
+    updateBallDiag(ballDiag, result, trail);
     if (saving && swingEntry) {
       swingEntry.result = result;
       swingEntry.ballDiag = ballDiag; // forensics: blob/streak points, gate margins
@@ -1242,6 +1243,51 @@ function fmtLA(la, digits) {
   return (la === null || la === undefined || !isFinite(la)) ? "—" : la.toFixed(digits) + "°";
 }
 
+// Ball-detector diagnostics (2026-12-16: "see if you can start seeing
+// the baseball again" — swings were AUTO no-track with no visible why).
+// Shows what the camera/detector actually saw on the last swing and
+// draws the found trail (or best-effort points) on the overlay.
+function updateBallDiag(diag, result, trail) {
+  var el = document.getElementById("ball-diag");
+  if (!el) return;
+  diag = diag || {};
+  var sens = (typeof getBallSensitivity === "function") ? getBallSensitivity() : "?";
+  var cam = video.videoWidth ? video.videoWidth + "x" + video.videoHeight : "no video";
+  var parts = [
+    "⚾ Ball: " + (result && result.tracked ? "TRACKED" : "no track"),
+    "cam " + cam,
+    "detector " + sens,
+    "frames " + (diag.framesSearched || 0),
+    "blob pts " + (diag.blobPoints || 0) + " (best score " + (diag.bestBlobScore || 0) + ")",
+    "streak pts " + (diag.streakPoints || 0) + " (best " + (diag.bestStreakScore || 0) + ")"
+  ];
+  if (diag.failReason) parts.push("fail: " + diag.failReason);
+  else if (result && !result.tracked && result.reason) parts.push(result.reason);
+  if ((diag.blobPoints || 0) + (diag.streakPoints || 0) === 0)
+    parts.push("camera saw no moving ball — check light, side-on angle, Detector=Sensitive in dim shed");
+  el.textContent = parts.join(" · ");
+  // Draw trail points on the overlay so he can see what was found.
+  try {
+    var pts = (trail && trail.length) ? trail : (diag.trailPts || []);
+    if (pts.length && overlay.width) {
+      octx.save();
+      octx.fillStyle = "#ffd60a";
+      octx.strokeStyle = "#ffd60a";
+      octx.lineWidth = 3;
+      octx.beginPath();
+      pts.forEach(function (p, i) {
+        var u = Array.isArray(p) ? p[0] : p.u;
+        var v = Array.isArray(p) ? p[1] : p.v;
+        if (i === 0) octx.moveTo(u, v); else octx.lineTo(u, v);
+        octx.fillRect(u - 5, v - 5, 10, 10);
+      });
+      octx.stroke();
+      octx.restore();
+      setTimeout(function () { octx.clearRect(0, 0, overlay.width, overlay.height); }, 4000);
+    }
+  } catch (e) {}
+}
+
 function renderSwing(entry) {
   if (pendingRadar && Math.abs(entry.time - pendingRadar.at) < 5000) {
     entry.radarMph = pendingRadar.mph; entry.radarBasis = pendingRadar.basis;
@@ -1267,9 +1313,15 @@ function renderSwing(entry) {
       new Date(entry.time).toLocaleTimeString() + "</div>";
   } else {
     div.className = "swing-card notracked";
+    var bd = entry.ballDiag || {};
+    var diagNote = (bd.framesSearched != null)
+      ? " Saw: " + (bd.blobPoints || 0) + " blob + " + (bd.streakPoints || 0) +
+        " streak pts in " + (bd.framesSearched || 0) + " frames" +
+        (bd.failReason ? " (" + bd.failReason + ")" : "") + "."
+      : "";
     div.innerHTML = delBtn +
       "<h3>Swing #" + entry.id + srcBadge + " — no track</h3>" +
-      '<div class="note">' + r.reason + ". No numbers fabricated.</div>";
+      '<div class="note">' + r.reason + "." + diagNote + " No numbers fabricated.</div>";
   }
   swingLogEl.prepend(div);
 }
@@ -1568,6 +1620,7 @@ function startCrackDetector() {
   // honestly until it does.
   setCrackToggleUI(false, "listening…");
   crackDetector = createCrackDetector(onBatCrack);
+  crackDetector.setSensitivity(crackSensPref());
   crackDetector.start(crackStatusHandler, savedMicDeviceId() || null);
 }
 
@@ -1631,6 +1684,25 @@ document.getElementById("crack-toggle").addEventListener("click", function () {
   saveCrackPref(true);
   startCrackDetector();
 });
+
+// Crack-mic sensitivity (2026-12-16: voice counted as swings). Strict is
+// the default; choice persists and applies live to the running detector.
+var CRACK_SENS_KEY = "cage.crackSens";
+function crackSensPref() {
+  try {
+    var v = localStorage.getItem(CRACK_SENS_KEY);
+    return (v === "normal" || v === "sensitive" || v === "strict") ? v : "strict";
+  } catch (e) { return "strict"; }
+}
+(function initCrackSens() {
+  var sel = document.getElementById("crack-sens");
+  if (!sel) return;
+  sel.value = crackSensPref();
+  sel.addEventListener("change", function () {
+    try { localStorage.setItem(CRACK_SENS_KEY, sel.value); } catch (e) {}
+    if (crackDetector) crackDetector.setSensitivity(sel.value);
+  });
+})();
 
 // Arm the mic at boot when the preference says on (the default): a normal
 // session never silently runs without crack detection. Called once at the

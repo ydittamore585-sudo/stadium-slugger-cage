@@ -27,6 +27,22 @@ function createCrackDetector(onCrack) {
   var MIN_PEAK = 0.01;       // time-domain peak (0..1) — rejects noise floor
   var COOLDOWN_MS = 2500;     // one crack = one swing; net thud lands inside
   var POLL_MS = 30;
+  // Voice rejection (2026-12-16: talking counted as swings). A crack is a
+  // sharp transient: band energy jumps from near-baseline to peak within
+  // one 30 ms poll, then decays fast. Voice ramps up over 100+ ms and
+  // sustains. Gates: (a) rise — previous poll must be well below the
+  // trigger level; (b) crest — time-domain peak vs RMS in the window
+  // (impulse = high crest, voiced speech = low); (c) decay — energy must
+  // fall substantially within ~90 ms after the peak, else it's sustained
+  // sound (voice/music), not a crack. Sensitivity scales floor+ratio.
+  var SENS = {
+    strict:  { floorMul: 2.0, ratio: 10, riseMax: 0.35, crestMin: 4.5, decayMax: 0.45 },
+    normal:  { floorMul: 1.4, ratio: 8,  riseMax: 0.45, crestMin: 3.5, decayMax: 0.55 },
+    sensitive:{ floorMul: 1.0, ratio: 6, riseMax: 0.60, crestMin: 2.5, decayMax: 0.70 }
+  };
+  var sensName = "strict";   // default stricter — voice must not count
+  var prevBandE = 0;
+  var pending = null;        // {t, bandE, peak, crest} awaiting decay check
 
   var ctx = null, analyser = null, stream = null, src = null;
   var freqBytes = null, timeBytes = null;
@@ -104,6 +120,39 @@ function createCrackDetector(onCrack) {
     return peak;
   }
 
+  // Crest factor peak/RMS of the time window: a bat crack is an impulse
+  // (crest 5+), voiced speech is quasi-periodic (crest ~2-3).
+  function crestFactor() {
+    var peak = 0, sumSq = 0;
+    for (var i = 0; i < timeBytes.length; i++) {
+      var v = (timeBytes[i] - 128) / 128;
+      var a = Math.abs(v);
+      if (a > peak) peak = a;
+      sumSq += v * v;
+    }
+    var rms = Math.sqrt(sumSq / (timeBytes.length || 1));
+    return rms > 0 ? peak / rms : 0;
+  }
+
+  // Pure gate decision, exported for synthetic-signal tests.
+  // m: {bandE, prevBandE, base, floorAbs, hfRatio, peak, crest,
+  //     decayBandE (band energy ~90ms after peak, or null if unknown)}
+  function crackGate(m, sens) {
+    var s = SENS[sens] || SENS.strict;
+    var blocked = [];
+    if (!(m.bandE > m.floorAbs * s.floorMul)) blocked.push("floor");
+    if (!(m.bandE > m.base * s.ratio)) blocked.push("ratio");
+    if (!(m.hfRatio > MIN_RATIO_HF)) blocked.push("hf");
+    if (!(m.peak > MIN_PEAK)) blocked.push("peak");
+    // Sharp rise: previous poll well below this one (voice ramps slowly).
+    if (!(m.prevBandE < m.bandE * s.riseMax)) blocked.push("rise");
+    if (!(m.crest >= s.crestMin)) blocked.push("crest");
+    // Fast decay: sustained energy = voice, not a transient.
+    if (m.decayBandE != null && !(m.decayBandE < m.bandE * s.decayMax))
+      blocked.push("decay");
+    return { fire: blocked.length === 0, blockedBy: blocked };
+  }
+
   function poll() {
     if (!running) return;
     var now = Date.now();
@@ -132,31 +181,48 @@ function createCrackDetector(onCrack) {
     peakHist.push({ t: nowMs, bandE: bandE, hf: hfRatio, peak: peak });
     while (peakHist.length && peakHist[0].t < nowMs - 1000) peakHist.shift();
 
-    var fired = (now >= cooldownUntil &&
-        bandE > floorAbs &&
-        bandE > base * RATIO &&
-        hfRatio > MIN_RATIO_HF &&
-        peak > MIN_PEAK);
-    if (fired && !calibrating) {
-      cooldownUntil = now + COOLDOWN_MS;
-      freezeBaseUntil = now + 600;
-      triggers++;
-      try { onCrack({ t: now, bandE: bandE, peak: peak }); } catch (e) {}
+    var crest = crestFactor();
+    // Decay confirmation: a candidate crack must fall off within ~90 ms.
+    // Voice sustains, so it gets rejected here instead of counting.
+    if (pending && now - pending.t >= 90) {
+      var verdict = crackGate({
+        bandE: pending.bandE, prevBandE: pending.prevBandE, base: pending.base,
+        floorAbs: floorAbs, hfRatio: pending.hf, peak: pending.peak,
+        crest: pending.crest, decayBandE: bandE
+      }, sensName);
+      if (verdict.fire && !calibrating) {
+        cooldownUntil = now + COOLDOWN_MS;
+        freezeBaseUntil = now + 600;
+        triggers++;
+        try { onCrack({ t: pending.t, bandE: pending.bandE, peak: pending.peak }); } catch (e) {}
+      } else if (!nearMiss || pending.bandE > nearMiss.bandE) {
+        nearMiss = { bandE: Math.round(pending.bandE), peak: Math.round(pending.peak * 1000) / 1000,
+                     hf: Math.round(pending.hf * 100) / 100,
+                     base: Math.round(pending.base),
+                     blockedBy: verdict.blockedBy.join("+") || "calibrating" };
+      }
+      pending = null;
+    }
+    var cand = crackGate({
+      bandE: bandE, prevBandE: prevBandE, base: base, floorAbs: floorAbs,
+      hfRatio: hfRatio, peak: peak, crest: crest, decayBandE: null
+    }, sensName);
+    var fired = false;
+    if (cand.fire && now >= cooldownUntil && !pending) {
+      pending = { t: now, bandE: bandE, prevBandE: prevBandE, base: base,
+                  hf: hfRatio, peak: peak, crest: crest };
     } else if (bandE > floorAbs * 0.25) {
       // Notable energy that did not trigger — remember the loudest one and
       // which gates blocked it, so a quiet detector can explain itself.
-      var blocked = [];
-      if (!(now >= cooldownUntil)) blocked.push("cooldown");
-      if (!(bandE > floorAbs)) blocked.push("floor");
-      if (!(bandE > base * RATIO)) blocked.push("ratio");
-      if (!(hfRatio > MIN_RATIO_HF)) blocked.push("hf");
-      if (!(peak > MIN_PEAK)) blocked.push("peak");
+      var blocked = cand.blockedBy.slice();
+      if (!(now >= cooldownUntil)) blocked.unshift("cooldown");
       if (blocked.length && (!nearMiss || bandE > nearMiss.bandE)) {
         nearMiss = { bandE: Math.round(bandE), peak: Math.round(peak),
                      hf: Math.round(hfRatio * 100) / 100,
                      base: Math.round(base), blockedBy: blocked.join("+") };
       }
     }
+    prevBandE = bandE;
     } catch (e) {
       lastErr = String((e && e.message) || e);
     }
@@ -240,6 +306,12 @@ function createCrackDetector(onCrack) {
   return {
     start: start,
     stop: stop,
+    _gate: crackGate, // synthetic-signal tests
+    setSensitivity: function (name) {
+      if (SENS[name]) sensName = name;
+      return sensName;
+    },
+    sensitivity: function () { return sensName; },
     isRunning: function () { return running; },
     triggerCount: function () { return triggers; },
     level: function () { return lastLevel; },
