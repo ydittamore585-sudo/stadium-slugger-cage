@@ -14,10 +14,10 @@
   left column stacks the data panels — LAST SWING, SESSION aggregates,
   PITCH ZONES — and a session stats bar runs full-width along the bottom.
   Stadium Slugger's own dark/amber identity throughout.
-  The field is ORIGINAL vector art drawn in code (drawField below: night
-  sky + stars, crowd-filled stands that bob and cheer on big hits,
-  billboards, a live scoreboard mirroring the real mph/LA/projected
-  numbers, glowing light towers, bunting, padded wall, grass, dirt,
+  The field is ORIGINAL vector art drawn in code (drawField below: modern night game: skyline + upper-deck depth, soft blurred crowd
+  stands that bob and cheer on big hits, glass LED ribbon boards, a
+  modern glass scoreboard mirroring the real mph/LA/projected
+  numbers, LED light banks with haze, padded wall, gradient grass/dirt,
   foul lines/poles, bases, mound, dugouts) by the same projector that
   places the ball, so flight and field always agree. No photograph,
   logo, or copied art ships with this page (the Dec 11 composite photo
@@ -65,7 +65,8 @@
   * { box-sizing:border-box; margin:0; padding:0; }
   html,body { height:100%; }
   body {
-    background:var(--bg); color:var(--fg);
+    background:radial-gradient(120% 90% at 50% 0%, #12233d 0%, #0a0e14 55%, #05080f 100%);
+    color:var(--fg);
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     display:flex; flex-direction:column; min-height:100vh; overflow:hidden;
   }
@@ -87,7 +88,9 @@
   }
   #left-col { display:flex; flex-direction:column; gap:2vh; min-height:0; }
   .card {
-    background:#10161f; border:1px solid #1c2330; border-radius:2vh;
+    background:linear-gradient(165deg, rgba(38,58,88,.55), rgba(13,20,33,.92) 55%);
+    border:1px solid rgba(125,211,252,.16); border-radius:2vh;
+    box-shadow:0 1.2vh 3.5vh rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.07);
     padding:1.8vh 1.6vw; display:flex; flex-direction:column; justify-content:center;
     min-height:0;
   }
@@ -284,7 +287,7 @@
 </div>
 
 <footer>
-  <span id="build">cast build 20261216g</span>
+  <span id="build">cast build 20261216h</span>
   <button id="refresh" type="button">Refresh</button>
 </footer>
 
@@ -643,14 +646,15 @@
   // @testable-projection-end
 
   /* Original drawn ballpark (no photo, no copied art, no logos):
-     night sky + stars, crowd-filled tiered stands, billboards, a live
-     scoreboard (board-main/board-sub, updated per swing/pitch),
-     glowing light towers with faint beams, bunting, padded 320 ft
-     wall, mowed/checkered grass, dirt, foul lines + poles with flags,
-     bases, mound, dugout silhouettes — every field shape placed by
+     modern night-game look — layered skyline + upper-deck depth,
+     soft blurred crowd rows (no hard pixel dots), glass LED ribbon
+     boards, a modern glass scoreboard (board-main/board-sub, updated
+     per swing/pitch), LED light banks with haze beams, padded 320 ft
+     wall, gradient grass/dirt with a light pool, foul lines + poles,
+     bases, mound, glass dugouts — every field shape placed by
      fieldPhysicsPointToSvg so the ball flight always lands on the
-     drawn field. Crowd is three static dot tiers animated as whole
-     groups (idle bob; body.cheer bounce on a big hit). */
+     drawn field. Crowd is three soft tiers animated as whole groups
+     (idle bob; body.cheer bounce on a big hit). */
   function drawField() {
     var P = function (xM, yM) { return fieldPhysicsPointToSvg({ xM: xM, yM: yM }); };
     var pt = function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); };
@@ -673,142 +677,217 @@
     for (var a = -45; a < 45; a += 9) {
       if (((a + 45) / 9) % 2) continue;
       stripes += '<polygon points="' + [pt(plate)].concat(arc(WALL_M, a, a + 9, 3)).join(' ') +
-        '" fill="#ffffff" opacity="0.05"/>';
+        '" fill="#eaffea" opacity="0.045"/>';
     }
     var diamond = [pt(plate), pt(b1), pt(b2), pt(b3)].join(' ');
     var inner = [pt(P(7, 0)), pt(P(19.4, 12.4)), pt(P(31.8, 0)), pt(P(19.4, -12.4))].join(' ');
-    // Deterministic pseudo-random so the crowd/stars are identical on
-    // every load (no flicker between casts).
+    // Deterministic pseudo-random so crowd/stars/skyline are identical
+    // on every load (no flicker between casts).
     var seed = 987654321;
     var rnd = function () {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
     var stars = '';
-    for (var si = 0; si < 80; si++) {
-      stars += '<circle cx="' + (rnd() * 560).toFixed(0) + '" cy="' + (rnd() * 48).toFixed(0) +
-        '" r="' + (0.6 + rnd() * 1.1).toFixed(1) + '" fill="#dbe7ff" opacity="' +
-        (0.25 + rnd() * 0.6).toFixed(2) + '"/>';
+    for (var si = 0; si < 55; si++) {
+      stars += '<circle cx="' + (rnd() * 560).toFixed(0) + '" cy="' + (rnd() * 40).toFixed(0) +
+        '" r="' + (0.5 + rnd() * 0.9).toFixed(1) + '" fill="#dbe7ff" opacity="' +
+        (0.18 + rnd() * 0.45).toFixed(2) + '"/>';
     }
-    // Crowd: dot tiers in the stands, split into 3 phase groups.
-    // Skips the billboards, the scoreboard, and aisle gaps.
-    var palette = ['#d9c7a7', '#a8bfd8', '#c98a8a', '#8fb996', '#e3e3e3', '#7d8aa5', '#d8a24a', '#b5a6d9'];
+    // City skyline silhouette behind the upper deck, lit windows.
+    var skyline = '';
+    for (var bx2 = -6; bx2 < 560;) {
+      var bw = 16 + rnd() * 30, bh = 12 + rnd() * 30;
+      skyline += '<rect x="' + bx2.toFixed(0) + '" y="' + (54 - bh).toFixed(0) +
+        '" width="' + bw.toFixed(0) + '" height="' + bh.toFixed(0) +
+        '" fill="#0a1729" opacity="0.85"/>';
+      for (var wn = 0; wn < 7; wn++) {
+        if (rnd() < 0.45) continue;
+        skyline += '<rect x="' + (bx2 + 3 + rnd() * (bw - 7)).toFixed(0) + '" y="' +
+          (56 - bh + rnd() * (bh - 8)).toFixed(0) + '" width="2.2" height="2.8" fill="' +
+          (rnd() < 0.7 ? '#ffd9a0' : '#a8e6ff') + '" opacity="' + (0.25 + rnd() * 0.5).toFixed(2) + '"/>';
+      }
+      bx2 += bw + 2 + rnd() * 7;
+    }
+    // Crowd: soft overlapping silhouettes in muted tones, blurred as
+    // whole tiers — reads as a real crowd mass, not pixel dots.
+    // Skips the LED boards, the scoreboard, and aisle gaps.
+    var palette = ['#8d99ae', '#6f7f96', '#9a8a7a', '#7d8f83', '#a3a8b3', '#5f6f88', '#96826a', '#7a7f9a'];
     var tiers = ['', '', ''];
-    for (var row = 0, cy = 57; cy <= 93; cy += 6, row++) {
-      for (var col = 0, cx = 6; cx <= 554; cx += 7, col++) {
-        var jx = cx + (rnd() - 0.5) * 3, jy = cy + (rnd() - 0.5) * 2;
-        if (jx > 8 && jx < 156 && jy > 56 && jy < 88) continue;    // left billboard
-        if (jx > 404 && jx < 552 && jy > 56 && jy < 88) continue;  // right billboard
-        if (jx > 196 && jx < 364 && jy < 64) continue;             // scoreboard
-        if (cx % 72 < 7) continue;                                 // aisles
-        tiers[(row + col) % 3] += '<circle cx="' + jx.toFixed(1) + '" cy="' + jy.toFixed(1) +
-          '" r="' + (1.7 + rnd() * 0.9).toFixed(1) + '" fill="' +
-          palette[Math.floor(rnd() * palette.length)] + '" opacity="0.8"/>';
+    for (var row = 0, cy = 56; cy <= 94; cy += 5, row++) {
+      for (var col = 0, cx = 4; cx <= 556; cx += 6, col++) {
+        var jx = cx + (rnd() - 0.5) * 4, jy = cy + (rnd() - 0.5) * 2.6;
+        if (jx > 6 && jx < 158 && jy > 54 && jy < 90) continue;    // left LED board
+        if (jx > 402 && jx < 554 && jy > 54 && jy < 90) continue;  // right LED board
+        if (jx > 194 && jx < 366 && jy < 66) continue;             // scoreboard
+        if (cx % 84 < 6) continue;                                 // aisles
+        tiers[(row + col) % 3] += '<ellipse cx="' + jx.toFixed(1) + '" cy="' + jy.toFixed(1) +
+          '" rx="' + (2.4 + rnd() * 1.3).toFixed(1) + '" ry="' + (2 + rnd() * 1.1).toFixed(1) +
+          '" fill="' + palette[Math.floor(rnd() * palette.length)] +
+          '" opacity="' + (0.32 + rnd() * 0.34).toFixed(2) + '"/>';
       }
     }
-    var crowd = '<g class="crowd-tier t0">' + tiers[0] + '</g>' +
-      '<g class="crowd-tier t1">' + tiers[1] + '</g>' +
-      '<g class="crowd-tier t2">' + tiers[2] + '</g>';
-    var billboard = function (x, main, sub) {
-      return '<rect x="' + x + '" y="58" width="144" height="30" rx="4" fill="#0b1e3a" ' +
-        'stroke="#ffb020" stroke-width="1.5"/>' +
-        '<text x="' + (x + 72) + '" y="76" text-anchor="middle" fill="#ffd75e" font-size="17" ' +
+    var crowd = '<g class="crowd-tier t0" filter="url(#soft)">' + tiers[0] + '</g>' +
+      '<g class="crowd-tier t1" filter="url(#soft)">' + tiers[1] + '</g>' +
+      '<g class="crowd-tier t2" filter="url(#soft)">' + tiers[2] + '</g>';
+    // Glass LED ribbon board with dot-matrix texture + accent edge.
+    var ledBoard = function (x, main, sub) {
+      var dots = '';
+      for (var dy = 0; dy < 4; dy++) for (var dx = 0; dx < 22; dx++)
+        dots += '<circle cx="' + (x + 8 + dx * 6.2) + '" cy="' + (64 + dy * 6.4) +
+          '" r="1" fill="#bfe9ff" opacity="0.10"/>';
+      return '<rect x="' + (x - 3) + '" y="55" width="150" height="36" rx="7" fill="#38bdf8" opacity="0.16" filter="url(#soft2)"/>' +
+        '<rect x="' + x + '" y="58" width="144" height="30" rx="6" fill="url(#glassG)" ' +
+        'stroke="#7dd3fc" stroke-opacity="0.55" stroke-width="1.2"/>' + dots +
+        '<rect x="' + x + '" y="58" width="144" height="3" rx="1.5" fill="url(#ledG)"/>' +
+        '<text x="' + (x + 72) + '" y="77" text-anchor="middle" fill="#ffffff" font-size="17" ' +
         'font-weight="800" letter-spacing="3">' + main + '</text>' +
-        '<text x="' + (x + 72) + '" y="86" text-anchor="middle" fill="#a8bfd8" font-size="7.5" ' +
+        '<text x="' + (x + 72) + '" y="86.5" text-anchor="middle" fill="#9fd8f5" font-size="7.5" ' +
         'letter-spacing="2.5">' + sub + '</text>';
     };
+    var boardDots = '';
+    for (var bdy = 0; bdy < 7; bdy++) for (var bdx = 0; bdx < 24; bdx++)
+      boardDots += '<circle cx="' + (208 + bdx * 6.3) + '" cy="' + (13 + bdy * 7) +
+        '" r="1" fill="#bfe9ff" opacity="0.08"/>';
     var scoreboard =
-      '<rect x="200" y="6" width="160" height="56" rx="5" fill="#081120" stroke="#ffb020" stroke-width="2"/>' +
-      '<text x="280" y="19" text-anchor="middle" fill="#ffb020" font-size="9.5" font-weight="700" ' +
+      '<rect x="196" y="2" width="168" height="64" rx="9" fill="#ffb020" opacity="0.20" filter="url(#soft2)"/>' +
+      '<rect x="200" y="6" width="160" height="56" rx="8" fill="url(#boardG)" stroke="#ffb020" stroke-opacity="0.8" stroke-width="1.6"/>' +
+      boardDots +
+      '<rect x="200" y="6" width="160" height="3.5" rx="1.75" fill="url(#ledAmber)"/>' +
+      '<text x="280" y="20" text-anchor="middle" fill="#ffb020" font-size="9.5" font-weight="700" ' +
       'letter-spacing="2.5">STADIUM SLUGGER</text>' +
-      '<text id="board-main" x="280" y="42" text-anchor="middle" fill="#ffffff" font-size="21" ' +
+      '<text id="board-main" x="280" y="43" text-anchor="middle" fill="#ffffff" font-size="21" ' +
       'font-weight="800">READY</text>' +
-      '<text id="board-sub" x="280" y="56" text-anchor="middle" fill="#ffd75e" font-size="10.5" ' +
+      '<text id="board-sub" x="280" y="57" text-anchor="middle" fill="#ffd75e" font-size="10.5" ' +
       'font-weight="700" letter-spacing="1.5">HITTING</text>';
+    // Modern LED light banks: slim pole, panel of small lamps, haze cone.
     var towers = '', beams = '';
     [24, 168, 392, 536].forEach(function (x) {
-      beams += '<polygon points="' + (x - 15) + ',32 ' + (x + 15) + ',32 ' +
-        (x + 95) + ',310 ' + (x - 95) + ',310" fill="#fff7d6" opacity="0.045"/>';
+      beams += '<polygon points="' + (x - 17) + ',34 ' + (x + 17) + ',34 ' +
+        (x + 105) + ',315 ' + (x - 105) + ',315" fill="url(#beamG)"/>';
       var lamps = '';
-      for (var lr = 0; lr < 2; lr++) for (var lc = 0; lc < 4; lc++)
-        lamps += '<circle cx="' + (x - 13.5 + lc * 9) + '" cy="' + (19 + lr * 8) +
-          '" r="2.7" fill="#fffbe8"/>';
-      towers += '<line x1="' + x + '" y1="94" x2="' + x + '" y2="31" stroke="#3a4658" stroke-width="3.5"/>' +
-        '<line x1="' + (x - 9) + '" y1="62" x2="' + (x + 9) + '" y2="40" stroke="#2c3648" stroke-width="2"/>' +
-        '<line x1="' + (x + 9) + '" y1="62" x2="' + (x - 9) + '" y2="40" stroke="#2c3648" stroke-width="2"/>' +
-        '<ellipse class="lamp-glow" cx="' + x + '" cy="23" rx="36" ry="21" fill="url(#glow)"/>' +
-        '<rect x="' + (x - 20) + '" y="13" width="40" height="19" rx="3" fill="#1a2436" stroke="#46536a"/>' +
+      for (var lr = 0; lr < 2; lr++) for (var lc = 0; lc < 5; lc++)
+        lamps += '<circle cx="' + (x - 14 + lc * 7) + '" cy="' + (19.5 + lr * 7.5) +
+          '" r="2.3" fill="#fffdf2"/>';
+      towers += '<line x1="' + x + '" y1="96" x2="' + x + '" y2="32" stroke="#46536a" stroke-width="3"/>' +
+        '<ellipse class="lamp-glow" cx="' + x + '" cy="23" rx="42" ry="24" fill="url(#glow)"/>' +
+        '<rect x="' + (x - 21) + '" y="12" width="42" height="20" rx="4" fill="url(#glassG)" stroke="#7dd3fc" stroke-opacity="0.4"/>' +
         lamps;
     });
-    var bunting = '';
-    var buntCols = ['#ffb020', '#e8edf5', '#1d3a6b'];
-    for (var bx = 0, bi = 0; bx < 560; bx += 28, bi++)
-      bunting += '<polygon points="' + bx + ',99 ' + (bx + 28) + ',99 ' + (bx + 14) + ',110" fill="' +
-        buntCols[bi % 3] + '" opacity="0.8"/>';
+    // LED fascia ribbon under the stands.
+    var ribbon =
+      '<rect x="0" y="95" width="560" height="8" fill="url(#ledG)" opacity="0.92"/>' +
+      '<text x="280" y="101.5" text-anchor="middle" fill="#06283d" font-size="6.5" ' +
+      'font-weight="800" letter-spacing="3">STADIUM SLUGGER · BALL FLIGHT LIVE · STADIUM SLUGGER · BALL FLIGHT LIVE</text>';
     var checker = '';
     [[34, 52], [70, 88]].forEach(function (band) {
       checker += '<polygon points="' + arc(band[1], -45, 45, 3)
         .concat(arc(band[0], -45, 45, 3).reverse()).join(' ') +
-        '" fill="#ffffff" opacity="0.035"/>';
+        '" fill="#eaffea" opacity="0.028"/>';
     });
     var dugout = function (flip) {
       var X = function (x) { return flip ? 560 - x : x; };
-      var s = '<polygon points="' + X(0) + ',400 ' + X(0) + ',358 ' + X(104) + ',342 ' +
-        X(140) + ',400" fill="#0a101c" opacity="0.94"/>' +
-        '<polyline points="' + X(0) + ',358 ' + X(104) + ',342 ' + X(140) + ',400" fill="none" ' +
-        'stroke="#ffb020" stroke-width="3" opacity="0.65"/>';
-      [20, 46, 72, 98].forEach(function (hx, i) {
-        var hy = 368 - i * 4;
-        s += '<circle cx="' + X(hx) + '" cy="' + hy + '" r="6" fill="#05080f" stroke="#2c3a52"/>' +
-          '<rect x="' + (X(hx) - 8) + '" y="' + (hy + 6) + '" width="16" height="14" rx="5" ' +
-          'fill="#05080f" stroke="#2c3a52"/>';
+      var s = '<polygon points="' + X(0) + ',400 ' + X(0) + ',360 ' + X(106) + ',343 ' +
+        X(142) + ',400" fill="url(#glassG)" opacity="0.96"/>' +
+        '<polyline points="' + X(0) + ',360 ' + X(106) + ',343 ' + X(142) + ',400" fill="none" ' +
+        'stroke="#7dd3fc" stroke-width="2.5" stroke-opacity="0.7"/>' +
+        '<line x1="' + X(8) + '" y1="374" x2="' + X(122) + '" y2="400" stroke="#bfe9ff" ' +
+        'stroke-width="7" stroke-opacity="0.07"/>';
+      [22, 48, 74, 100].forEach(function (hx, i) {
+        var hy = 372 - i * 4;
+        s += '<circle cx="' + X(hx) + '" cy="' + hy + '" r="5.5" fill="#0b1220" opacity="0.85"/>' +
+          '<ellipse cx="' + X(hx) + '" cy="' + (hy + 11) + '" rx="9" ry="7" fill="#0b1220" opacity="0.85"/>';
       });
       return s;
     };
     var batterBox = function (side) {
       var pts = [P(-1.6, side * 0.55), P(1.6, side * 0.55), P(1.6, side * 1.5), P(-1.6, side * 1.5)]
         .map(pt).join(' ');
-      return '<polygon points="' + pts + '" fill="none" stroke="#ffffff" stroke-width="1.6" opacity="0.75"/>';
+      return '<polygon points="' + pts + '" fill="none" stroke="#ffffff" stroke-width="1.6" opacity="0.8"/>';
     };
     var base = function (p) {
-      return '<ellipse cx="' + p.x + '" cy="' + (p.y + 2) + '" rx="15" ry="5.5" fill="#9c6a3d" opacity="0.85"/>' +
+      return '<ellipse cx="' + (p.x + 2) + '" cy="' + (p.y + 5) + '" rx="16" ry="5" fill="#000000" opacity="0.22" filter="url(#soft)"/>' +
+        '<ellipse cx="' + p.x + '" cy="' + (p.y + 2) + '" rx="15" ry="5.5" fill="url(#dirtG)" opacity="0.9"/>' +
         '<rect x="' + (p.x - 4) + '" y="' + (p.y - 3) + '" width="8" height="6" rx="1" fill="#ffffff"/>';
     };
     var wallY = P(WALL_M, 0).y;
     el('field-bg').innerHTML =
-      '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0" stop-color="#040814"/><stop offset="1" stop-color="#12233d"/></linearGradient>' +
+      '<defs>' +
+      '<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#030612"/><stop offset="0.62" stop-color="#0a1a33"/>' +
+      '<stop offset="1" stop-color="#17405e"/></linearGradient>' +
       '<linearGradient id="grassG" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0" stop-color="#1d6b34"/><stop offset="1" stop-color="#2e9e4f"/></linearGradient>' +
+      '<stop offset="0" stop-color="#14532d"/><stop offset="0.45" stop-color="#1e7a3c"/>' +
+      '<stop offset="1" stop-color="#34a853"/></linearGradient>' +
+      '<linearGradient id="dirtG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#8a5a33"/><stop offset="1" stop-color="#b57f4a"/></linearGradient>' +
       '<linearGradient id="standsG" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0" stop-color="#16233c"/><stop offset="1" stop-color="#0c1424"/></linearGradient>' +
-      '<radialGradient id="glow"><stop offset="0" stop-color="#fff7d6" stop-opacity="0.85"/>' +
-      '<stop offset="1" stop-color="#fff7d6" stop-opacity="0"/></radialGradient></defs>' +
+      '<stop offset="0" stop-color="#1b2c49"/><stop offset="0.5" stop-color="#12203a"/>' +
+      '<stop offset="1" stop-color="#0a1426"/></linearGradient>' +
+      '<linearGradient id="glassG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#16324f"/><stop offset="0.5" stop-color="#0b1e3a"/>' +
+      '<stop offset="1" stop-color="#071426"/></linearGradient>' +
+      '<linearGradient id="boardG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#10263f"/><stop offset="1" stop-color="#050d1c"/></linearGradient>' +
+      '<linearGradient id="ledG" x1="0" y1="0" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#0ea5e9"/><stop offset="0.5" stop-color="#7dd3fc"/>' +
+      '<stop offset="1" stop-color="#0ea5e9"/></linearGradient>' +
+      '<linearGradient id="ledAmber" x1="0" y1="0" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#b45309"/><stop offset="0.5" stop-color="#ffd75e"/>' +
+      '<stop offset="1" stop-color="#b45309"/></linearGradient>' +
+      '<linearGradient id="beamG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#fff7d6" stop-opacity="0.16"/>' +
+      '<stop offset="1" stop-color="#fff7d6" stop-opacity="0"/></linearGradient>' +
+      '<linearGradient id="wallG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#1c6b3a"/><stop offset="1" stop-color="#0d3d1e"/></linearGradient>' +
+      '<radialGradient id="glow"><stop offset="0" stop-color="#fff7d6" stop-opacity="0.9"/>' +
+      '<stop offset="0.55" stop-color="#ffeeb8" stop-opacity="0.35"/>' +
+      '<stop offset="1" stop-color="#fff7d6" stop-opacity="0"/></radialGradient>' +
+      '<radialGradient id="pool"><stop offset="0" stop-color="#ffffff" stop-opacity="0.15"/>' +
+      '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>' +
+      '<radialGradient id="vignette" cx="0.5" cy="0.42" r="0.85">' +
+      '<stop offset="0.62" stop-color="#000000" stop-opacity="0"/>' +
+      '<stop offset="1" stop-color="#000000" stop-opacity="0.38"/></radialGradient>' +
+      '<filter id="soft" x="-20%" y="-20%" width="140%" height="140%">' +
+      '<feGaussianBlur stdDeviation="1.1"/></filter>' +
+      '<filter id="soft2" x="-40%" y="-40%" width="180%" height="180%">' +
+      '<feGaussianBlur stdDeviation="3"/></filter>' +
+      '</defs>' +
       '<rect x="0" y="0" width="560" height="400" fill="url(#sky)"/>' + stars +
-      '<circle cx="368" cy="14" r="8" fill="#e8edf5" opacity="0.85"/>' +
-      '<rect x="0" y="50" width="560" height="49" fill="url(#standsG)"/>' +
-      '<rect x="0" y="50" width="560" height="4" fill="#ffb020" opacity="0.55"/>' +
-      '<line x1="0" y1="66" x2="560" y2="66" stroke="#000000" stroke-width="2" opacity="0.35"/>' +
-      '<line x1="0" y1="81" x2="560" y2="81" stroke="#000000" stroke-width="2" opacity="0.35"/>' +
-      crowd + billboard(10, 'STADIUM', 'CAGE EDITION') + billboard(406, 'SLUGGER', 'BALL FLIGHT LIVE') +
-      scoreboard + towers +
-      '<rect x="0" y="94" width="560" height="5" fill="#0d1524"/>' +
-      '<rect x="0" y="98" width="560" height="302" fill="#175c2c"/>' +
+      '<circle cx="372" cy="13" r="7" fill="#e8edf5" opacity="0.8"/>' +
+      '<ellipse cx="280" cy="54" rx="300" ry="26" fill="#38bdf8" opacity="0.10" filter="url(#soft2)"/>' +
+      skyline +
+      // Upper-deck canopy wings + truss depth at both corners.
+      '<polygon points="0,38 150,50 150,58 0,52" fill="#0d1c33" opacity="0.95"/>' +
+      '<polygon points="560,38 410,50 410,58 560,52" fill="#0d1c33" opacity="0.95"/>' +
+      '<polyline points="0,52 150,58" stroke="#7dd3fc" stroke-width="1.6" stroke-opacity="0.5"/>' +
+      '<polyline points="560,52 410,58" stroke="#7dd3fc" stroke-width="1.6" stroke-opacity="0.5"/>' +
+      '<rect x="0" y="50" width="560" height="46" fill="url(#standsG)"/>' +
+      '<rect x="0" y="50" width="560" height="3" fill="url(#ledG)" opacity="0.65"/>' +
+      crowd +
+      '<rect x="0" y="50" width="560" height="46" fill="url(#standsG)" opacity="0.28"/>' +
+      '<line x1="0" y1="67" x2="560" y2="67" stroke="#000000" stroke-width="3" opacity="0.28"/>' +
+      '<line x1="0" y1="82" x2="560" y2="82" stroke="#000000" stroke-width="3" opacity="0.28"/>' +
+      ledBoard(10, 'STADIUM', 'CAGE EDITION') + ledBoard(406, 'SLUGGER', 'BALL FLIGHT LIVE') +
+      scoreboard + towers + ribbon +
+      '<rect x="0" y="103" width="560" height="297" fill="#12512a"/>' +
       '<polygon points="' + grass + '" fill="url(#grassG)"/>' + checker + stripes +
-      '<polygon points="' + track + '" fill="#8a5a33"/>' +
+      '<ellipse cx="280" cy="215" rx="265" ry="125" fill="url(#pool)"/>' +
+      '<polygon points="' + track + '" fill="url(#dirtG)"/>' +
       '<polyline points="' + arc(WALL_M, -45, 45, 3).join(' ') +
-      '" fill="none" stroke="#0d3d1e" stroke-width="11"/>' +
+      '" fill="none" stroke="#082c16" stroke-width="12"/>' +
       '<polyline points="' + arc(WALL_M, -45, 45, 3).join(' ') +
-      '" fill="none" stroke="#14532d" stroke-width="11" stroke-dasharray="26 4" opacity="0.9"/>' +
+      '" fill="none" stroke="url(#wallG)" stroke-width="12" stroke-dasharray="24 3" opacity="0.96"/>' +
       '<polyline points="' + arc(WALL_M + 0.9, -45, 45, 3).join(' ') +
       '" fill="none" stroke="#ffd75e" stroke-width="2.5"/>' +
       '<text x="280" y="' + (wallY + 4) + '" text-anchor="middle" fill="#ffffff" stroke="#0d3d1e" ' +
       'stroke-width="3" paint-order="stroke" font-size="12" font-weight="bold">320</text>' +
-      bunting +
-      '<polygon points="' + diamond + '" fill="#9c6a3d"/>' +
+      '<polygon points="' + diamond + '" fill="url(#dirtG)"/>' +
       '<polygon points="' + inner + '" fill="#2e9e4f"/>' +
-      '<ellipse cx="' + mound.x + '" cy="' + mound.y + '" rx="26" ry="9" fill="#9c6a3d"/>' +
-      '<ellipse cx="' + plate.x + '" cy="' + (plate.y + 4) + '" rx="34" ry="11" fill="#9c6a3d"/>' +
+      '<ellipse cx="' + (mound.x + 3) + '" cy="' + (mound.y + 4) + '" rx="27" ry="9" fill="#000000" opacity="0.2" filter="url(#soft)"/>' +
+      '<ellipse cx="' + mound.x + '" cy="' + mound.y + '" rx="26" ry="9" fill="url(#dirtG)"/>' +
+      '<ellipse cx="' + (plate.x + 3) + '" cy="' + (plate.y + 8) + '" rx="35" ry="11" fill="#000000" opacity="0.2" filter="url(#soft)"/>' +
+      '<ellipse cx="' + plate.x + '" cy="' + (plate.y + 4) + '" rx="34" ry="11" fill="url(#dirtG)"/>' +
       batterBox(-1) + batterBox(1) +
       '<line x1="' + plate.x + '" y1="' + plate.y + '" x2="' + lfPole.x + '" y2="' + lfPole.y +
       '" stroke="#ffffff" stroke-width="2.5"/>' +
@@ -827,7 +906,8 @@
       '<polygon points="' + (plate.x - 7) + ',' + plate.y + ' ' + (plate.x + 7) + ',' + plate.y +
       ' ' + (plate.x + 7) + ',' + (plate.y + 6) + ' ' + plate.x + ',' + (plate.y + 11) +
       ' ' + (plate.x - 7) + ',' + (plate.y + 6) + '" fill="#ffffff"/>' +
-      beams + dugout(false) + dugout(true);
+      beams + dugout(false) + dugout(true) +
+      '<rect x="0" y="0" width="560" height="400" fill="url(#vignette)"/>';
   }
   drawField();
 

@@ -180,10 +180,10 @@ check(balanced, 'field SVG tags balance');
 check(inlineJs.includes("if (msg.flight && msg.mode !== 'pitching') onFlight(msg)"),
   'flight only animates with payload, never pitching');
 check(html.includes('projected'), 'landing labeled projected');
-check(html.includes('cast build 20261216g'), 'footer build tag bumped to 20261216g');
+check(html.includes('cast build 20261216h'), 'footer build tag bumped to 20261216h');
 check(html.includes('Waiting for swing data...'), 'waiting state text intact');
 
-// --- 9. Stadium atmosphere (build 20261216g) ------------------------------
+// --- 9. Stadium atmosphere (build 20261216h) ------------------------------
 check(html.includes('crowd-tier') && html.includes('@keyframes crowdCheer'),
   'crowd tiers + cheer animation present');
 check(html.includes('id="board-main"') && html.includes('id="board-sub"'),
@@ -195,6 +195,15 @@ check(inlineJs.includes("document.body.classList.add('cheer')"),
 check(html.includes('STADIUM') && html.includes('SLUGGER') && html.includes('lamp-glow'),
   'generic signage + glowing light towers present');
 check(!/busch|cardinals|mlb/i.test(html), 'no copyrighted team/league references');
+// Modern flip (20261216h): soft crowd, LED/glass boards, depth — no retro pixels/bunting.
+check(html.includes('filter="url(#soft)"') && html.includes('<ellipse cx="') ,
+  'soft blurred crowd silhouettes present');
+check(html.includes('ledBoard') && html.includes('url(#ledG)') && html.includes('BALL FLIGHT LIVE'),
+  'glass LED ribbon boards present');
+check(html.includes('skyline') && html.includes('url(#vignette)') && html.includes('url(#beamG)'),
+  'skyline depth + vignette + light haze present');
+check(!html.includes('bunting') && !html.includes('buntCols'),
+  'retro bunting removed');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
