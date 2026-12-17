@@ -131,8 +131,8 @@ function analyze(st) {
   check("short trail reason", r.tracked === false && /trail too short/.test(r.reason));
 })();
 // 6. LAST LA only on real fit; TV carries LA when present.
-check("lastLA set only inside tracked block",
-  /if \(result\.tracked\) \{[\s\S]{0,400}state\.lastLA = result\.launchAngleDeg;/.test(SRC));
+check("lastLA set only inside tracked/estimated block",
+  /if \(result\.tracked \|\| result\.estimated\) \{[\s\S]{0,400}state\.lastLA = result\.launchAngleDeg;/.test(SRC));
 check("TV swing push carries launchAngleDeg",
   /CageCast\.swing\(\{[\s\S]{0,300}launchAngleDeg: result\.launchAngleDeg/.test(SRC));
 check("receiver shows LA + trajectory when EV+LA present",

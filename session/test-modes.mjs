@@ -67,7 +67,7 @@ check("Start/Stop on main screen", idx("btn-start") < adv && idx("btn-stop") < a
  "profile-details"].forEach(function (id) {
   check(id + " hidden in More tools (not deleted)", idx(id) > more);
 });
-check("build bumped", /session\.js\?v=20261216e/.test(HTML));
+check("build bumped", /session\.js\?v=20261216f/.test(HTML));
 check("pitch entry created by radar in pitching",
   /state\.mode === "pitching"[\s\S]{0,600}state\.pitches\.push\(entry\)/.test(SRC));
 check("clear is per-mode",
@@ -86,7 +86,7 @@ check("receiver PITCHES label", /PITCHES/.test(RCV) && /AVG PITCH SPEED/.test(RC
 check("receiver per-mode records/counts", /recordsByMode/.test(RCV) && /countByMode/.test(RCV));
 check("sender passes count", /count: \(typeof s\.count/.test(SND));
 check("session pushes carry count", (SRC.match(/count: (state\.(swing|pitch)Count|modeCount)/g)||[]).length >= 6);
-check("receiver build bumped", /cast build 20261216e/.test(RCV));
+check("receiver build bumped", /cast build 20261216f/.test(RCV));
 
 console.log(failures ? failures + " FAILURES" : "ALL PASS");
 process.exit(failures ? 1 : 0);

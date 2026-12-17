@@ -356,9 +356,145 @@ function detectBallTrail(frames, W, H, seed, times, diag) {
   return trail;
 }
 
+/* ------------------------------------------------------------------ */
+/* Tee trail (2026-12-16, Yancy: "why can't you find launch angle     */
+/* off of the tee?"). Off a tee the ball is still pre-contact and      */
+/* gone in a few frames post-contact, so the standard trail's         */
+/* >=5-point gate fails even when 3-4 real ball positions were seen   */
+/* (live: radar EV 43/64 mph, LA always —). This search is deliberately*/
+/* permissive at candidate generation (dim relaxed motion scan +      */
+/* blob + streak, first ~14 frames only) because the validator is     */
+/* downstream: estimateTeeLaunchAngle fits those points with the      */
+/* radar-measured speed as a hard constraint and fails closed on      */
+/* RMSE / ambiguity / uncertainty. A permissive candidate that is     */
+/* not the ball cannot survive that fit.                              */
+/* Gates here: >=3 points, >=70px displacement, direction-consistent */
+/* steps, span <=0.5s. Returns trail [{u,v,t,via}] or null;            */
+/* diag.teePoints / teeFailReason / teeTrailPts always filled.        */
+/* ------------------------------------------------------------------ */
+var TEE_MAX_FRAMES = 14;       // post-contact window searched
+var TEE_MIN_POINTS = 3;
+var TEE_MIN_DISPLACEMENT_PX = 70;
+var TEE_MAX_SPAN_S = 0.5;
+
+// Relaxed motion scan: dim shed + motion blur puts a tee ball below the
+// blob brightness floors. Bright>=50, three-frame motion>=45.
+function scanTeeMotionCands(d, dp, dn, W, H, rx0, rx1, ry0, ry1) {
+  var cands = [];
+  for (var y = ry0; y < ry1; y += 3) {
+    for (var x = rx0; x < rx1; x += 3) {
+      var i = (y * W + x) * 4;
+      var bright = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      if (bright < 50) continue;
+      var m1 = Math.abs(d[i] - dp[i]) + Math.abs(d[i + 1] - dp[i + 1]) + Math.abs(d[i + 2] - dp[i + 2]);
+      var m2 = Math.abs(dn[i] - d[i]) + Math.abs(dn[i + 1] - d[i + 1]) + Math.abs(dn[i + 2] - d[i + 2]);
+      var motion = Math.min(m1, m2);
+      if (motion < 45) continue;
+      cands.push({ x: x, y: y, score: motion * (bright / 255) });
+    }
+  }
+  cands.sort(function (a, b) { return b.score - a.score; });
+  return nmsCands(cands, ASSOC_NMS_PX);
+}
+
+function detectTeeTrail(frames, W, H, seed, times, diag) {
+  diag = diag || {};
+  diag.teePoints = 0;
+  diag.teeFailReason = null;
+  var nF = Math.min(frames.length, TEE_MAX_FRAMES);
+  if (nF < 5) { diag.teeFailReason = "tee: only " + frames.length + " frames captured"; return null; }
+  var rx0, rx1, ry0, ry1;
+  if (seed) {
+    var cx = seed.x * W, cy = seed.y * H;
+    rx0 = Math.max(0, Math.floor(cx - 0.45 * W));
+    rx1 = Math.min(W, Math.ceil(cx + 0.45 * W));
+    ry0 = Math.max(0, Math.floor(cy - 0.55 * H));
+    ry1 = Math.min(H, Math.ceil(cy + 0.25 * H));
+  } else {
+    rx0 = Math.floor(W * 0.05); rx1 = Math.ceil(W * 0.95);
+    ry0 = Math.floor(H * 0.03); ry1 = Math.ceil(H * 0.85);
+  }
+  var frameCands = [];
+  for (var f = 1; f < nF - 1; f++) {
+    var d = frames[f].data, dp = frames[f - 1].data, dn = frames[f + 1].data;
+    var t = (times && times[f] != null) ? times[f] : f / 30;
+    var all = [];
+    var blobs = scanBlobCands(d, dp, dn, W, H, rx0, rx1, ry0, ry1);
+    blobs.forEach(function (c) { c.via = "tee-blob"; all.push(c); });
+    var streaks = [];
+    detectStreakInFrame(d, dp, dn, W, H, rx0, rx1, ry0, ry1, null, streaks);
+    streaks.forEach(function (c) { c.via = "tee-streak"; all.push(c); });
+    var mot = scanTeeMotionCands(d, dp, dn, W, H, rx0, rx1, ry0, ry1);
+    mot.forEach(function (c) { c.via = "tee-motion"; c.score *= 0.5; all.push(c); });
+    all.sort(function (a, b) { return b.score - a.score; });
+    frameCands.push({ t: t, cands: nmsCands(all, ASSOC_NMS_PX) });
+  }
+  // Try every candidate in the first 3 searched frames as a chain start;
+  // greedy constant-velocity association after that.
+  var best = null;
+  function consider(chain) {
+    if (chain.length < TEE_MIN_POINTS) return;
+    var dx = chain[chain.length - 1].u - chain[0].u;
+    var dy = chain[chain.length - 1].v - chain[0].v;
+    var disp = Math.sqrt(dx * dx + dy * dy);
+    if (disp < TEE_MIN_DISPLACEMENT_PX) return;
+    if (chain[chain.length - 1].t - chain[0].t > TEE_MAX_SPAN_S) return;
+    // Direction consistency: no step may reverse against the previous.
+    for (var k = 2; k < chain.length; k++) {
+      var ax = chain[k - 1].u - chain[k - 2].u, ay = chain[k - 1].v - chain[k - 2].v;
+      var bx = chain[k].u - chain[k - 1].u, by = chain[k].v - chain[k - 1].v;
+      if (ax * bx + ay * by <= 0) return;
+    }
+    var score = chain.length * 1000 + disp;
+    if (!best || score > best.score) best = { chain: chain.slice(), score: score, disp: disp };
+  }
+  for (var s0 = 0; s0 < Math.min(3, frameCands.length); s0++) {
+    for (var ci = 0; ci < frameCands[s0].cands.length; ci++) {
+      var c0 = frameCands[s0].cands[ci];
+      var chain = [{ u: c0.x, v: c0.y, t: frameCands[s0].t, via: c0.via }];
+      for (var fi = s0 + 1; fi < frameCands.length; fi++) {
+        var fc = frameCands[fi];
+        if (!fc.cands.length) continue;
+        var last = chain[chain.length - 1], px, py, gate;
+        if (chain.length >= 2) {
+          var prev = chain[chain.length - 2];
+          var dt1 = last.t - prev.t, dt2 = fc.t - last.t;
+          var s = dt1 > 1e-6 ? dt2 / dt1 : 1;
+          px = last.u + (last.u - prev.u) * s;
+          py = last.v + (last.v - prev.v) * s;
+          gate = 110;
+        } else { px = last.u; py = last.v; gate = 300; }
+        var bc = null, bd2 = Infinity;
+        for (var cj = 0; cj < fc.cands.length; cj++) {
+          var c = fc.cands[cj];
+          var ddx = c.x - px, ddy = c.y - py, dd2 = ddx * ddx + ddy * ddy;
+          if (dd2 < bd2) { bd2 = dd2; bc = c; }
+        }
+        if (bc && bd2 <= gate * gate)
+          chain.push({ u: bc.x, v: bc.y, t: fc.t, via: bc.via });
+        else if (chain.length >= 2) break;
+      }
+      consider(chain);
+    }
+  }
+  if (!best) {
+    var seen = frameCands.reduce(function (a, fc) { return a + fc.cands.length; }, 0);
+    diag.teeFailReason = seen === 0
+      ? "tee: camera saw no moving ball in first " + (nF - 2) + " frames (dim/blur — add light, Detector=Sensitive)"
+      : "tee: no consistent 3+ point post-contact chain (" + seen + " candidates)";
+    return null;
+  }
+  diag.teePoints = best.chain.length;
+  diag.teeTrailPts = best.chain.map(function (p) {
+    return [+p.u.toFixed(1), +p.v.toFixed(1), +p.t.toFixed(3)];
+  });
+  return best.chain;
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     detectBallTrail: detectBallTrail,
+    detectTeeTrail: detectTeeTrail,
     detectStreakInFrame: detectStreakInFrame,
     scanBlobCands: scanBlobCands,
     nmsCands: nmsCands,

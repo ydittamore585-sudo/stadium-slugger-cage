@@ -692,7 +692,18 @@ function trackBall(seed, diag) {
       // Contact seed in pixels for the trajectory fitter's position anchor
       // (the motion centroid at crack time ≈ the contact point).
       if (seed) diag.contactSeedPx = { u: seed.x * cap.width, v: seed.y * cap.height };
-      resolve(detectBallTrail(frames, cap.width, cap.height, seed, times, diag));
+      diag.frameW = cap.width; diag.frameH = cap.height;
+      var trail = detectBallTrail(frames, cap.width, cap.height, seed, times, diag);
+      // Tee fallback (2026-12-16): standard trail needs >=5 points; off a
+      // tee only 3-4 post-contact positions may exist. Always run the
+      // relaxed tee search on the same crack-triggered frames so the
+      // radar-constrained LA estimator (and ⚾ diagnostics) have it.
+      try {
+        diag.teeTrail = (typeof detectTeeTrail === "function")
+          ? detectTeeTrail(frames, cap.width, cap.height, seed, times, diag)
+          : null;
+      } catch (e) { diag.teeTrail = null; diag.teeFailReason = "tee: search error"; }
+      resolve(trail);
     }
     // Watchdog: rVFC stops firing if the stream freezes, so the timeout
     // must not depend on grab() being called again.
@@ -1138,6 +1149,123 @@ function analyzeSwing(trail, diag) {
   };
 }
 
+/* Tee launch-angle estimate (2026-12-16, Yancy approved). Off a tee the
+   standard >=5-point track usually fails: ball still pre-contact, gone
+   in a few frames post-contact (live Dec 16: radar EV 43/64 mph, LA —).
+   With 3+ post-contact positions (detectTeeTrail) and the radar-measured
+   EV as a HARD speed constraint, the remaining unknowns are just launch
+   angle, spray, and contact-time offset — grid-searched against the
+   calibrated projection from the contact anchor. LA is ESTIMATED from
+   camera, never measured; EV stays radar-measured; distance projected.
+   Fails closed (named reason, no number) on: <3 points, no/implausible
+   radar EV, no anchor, RMSE over gate, a second LA far away fitting
+   nearly as well (ambiguous), or uncertainty wider than ±10°. */
+function estimateTeeLaunchAngle(trail, diag, radarMph) {
+  diag = diag || {};
+  function fail(reason) {
+    diag.teeEstFailReason = reason;
+    return { tracked: false, estimated: false, reason: reason };
+  }
+  if (!trail || trail.length < 3)
+    return fail("tee LA: only " + (trail ? trail.length : 0) + " post-contact points (need 3+)");
+  if (!isFinite(radarMph) || radarMph < 25 || radarMph > 115)
+    return fail("tee LA: needs radar EV (none/implausible) — camera alone can't fix speed");
+  var Hh = activeHomography();
+  if (!Hh.H || !Hh.Hinv) return fail("tee LA: no calibration available");
+  var seedPx = diag.contactSeedPx || { u: trail[0].u, v: trail[0].v };
+  var w0 = imageToWorld(seedPx.u, seedPx.v, CONTACT_HEIGHT_M);
+  if (!w0 || Math.abs(w0.x) > 15 || Math.abs(w0.y) > 15)
+    return fail("tee LA: contact anchor unprojects outside cage");
+  var speed = radarMph / MPH_PER_MPS, G = 9.81;
+  var rmseGate = Math.max(4, (diag.frameW || 1280) * 0.006); // ~7.7px @720p
+  function rmseFor(laDeg, sprayDeg, tc) {
+    var lr = laDeg * Math.PI / 180, sr = sprayDeg * Math.PI / 180;
+    var vh = speed * Math.cos(lr);
+    var vx = vh * Math.cos(sr), vy = vh * Math.sin(sr), vz = speed * Math.sin(lr);
+    var se = 0;
+    for (var k = 0; k < trail.length; k++) {
+      var age = trail[k].t - tc;
+      if (age < 0) return Infinity;
+      var pr = worldToImage(Hh, w0.x + vx * age, w0.y + vy * age,
+        CONTACT_HEIGHT_M + vz * age - 0.5 * G * age * age);
+      if (!pr) return Infinity;
+      var du = pr[0] - trail[k].u, dv = pr[1] - trail[k].v;
+      se += du * du + dv * dv;
+    }
+    return Math.sqrt(se / (2 * trail.length));
+  }
+  // Coarse grid; profile best RMSE per LA (over spray/tc) for ambiguity
+  // + uncertainty. Contact up to 4 frames before first point (crack
+  // latency), or up to 1 frame after capture start.
+  var tFirst = trail[0].t;
+  var tcGrid = [];
+  for (var ci = -1; ci <= 4; ci++) tcGrid.push(tFirst - ci / 30);
+  var best = null, profile = [];
+  for (var la = -12; la <= 55; la += 1) {
+    var laBest = Infinity;
+    for (var sp = -50; sp <= 50; sp += 2) {
+      for (var ti = 0; ti < tcGrid.length; ti++) {
+        var r = rmseFor(la, sp, tcGrid[ti]);
+        if (r < laBest) laBest = r;
+        if (!best || r < best.rmse) best = { la: la, spray: sp, tc: tcGrid[ti], rmse: r };
+      }
+    }
+    profile.push({ la: la, rmse: laBest });
+  }
+  if (!best || !isFinite(best.rmse))
+    return fail("tee LA: no projectable fit");
+  // Refine around the winner.
+  for (var la2 = best.la - 1; la2 <= best.la + 1; la2 += 0.1) {
+    for (var sp2 = best.spray - 2; sp2 <= best.spray + 2; sp2 += 0.5) {
+      for (var dtc = -1 / 60; dtc <= 1 / 60; dtc += 1 / 240) {
+        var r2 = rmseFor(la2, sp2, best.tc + dtc);
+        if (r2 < best.rmse) best = { la: la2, spray: sp2, tc: best.tc + dtc, rmse: r2 };
+      }
+    }
+  }
+  diag.teeFitRmsePx = +best.rmse.toFixed(2);
+  if (best.rmse > rmseGate)
+    return fail("tee LA: fit too loose (" + best.rmse.toFixed(1) + "px RMSE, gate " +
+      rmseGate.toFixed(1) + ") — points aren't a radar-speed ball");
+  // Ambiguity: another LA >=10° away fitting nearly as well.
+  var rival = Infinity;
+  profile.forEach(function (p) {
+    if (Math.abs(p.la - best.la) >= 10 && p.rmse < rival) rival = p.rmse;
+  });
+  if (rival <= best.rmse + 2 && rival <= rmseGate)
+    return fail("tee LA: ambiguous (another angle fits " + rival.toFixed(1) +
+      "px vs " + best.rmse.toFixed(1) + "px)");
+  // Uncertainty: LA span whose profile RMSE stays within best+1.5px.
+  var lo = best.la, hi = best.la;
+  profile.forEach(function (p) {
+    if (p.rmse <= best.rmse + 1.5) {
+      if (p.la < lo) lo = p.la;
+      if (p.la > hi) hi = p.la;
+    }
+  });
+  var err = Math.max(2, (hi - lo) / 2);
+  if (err > 10)
+    return fail("tee LA: too uncertain (±" + err.toFixed(0) + "°)");
+  diag.teeEstFailReason = null;
+  var direction = best.spray > 15 ? "pull (left)"
+    : best.spray < -15 ? "oppo (right)" : "center";
+  return {
+    tracked: false,
+    estimated: true,
+    tee: true,
+    exitVeloMph: radarMph, // radar-measured, not camera
+    launchAngleDeg: +best.la.toFixed(1),
+    launchAngleErrDeg: +err.toFixed(1),
+    launchAngleBasis: "camera-estimated (tee, radar speed)",
+    sprayDeg: +best.spray.toFixed(1),
+    direction: direction,
+    fitRmsePx: +best.rmse.toFixed(2),
+    fitModel: "tee-radar-constrained",
+    note: "LA estimated from camera (tee) ±" + err.toFixed(0) +
+      "° · EV radar measured · distance projected (estimate)"
+  };
+}
+
 /* Audible swing feedback: one beep = swing detected, a second higher
    beep = ball tracked with numbers. Lets the batter tune the detector by
    ear without watching the laptop. */
@@ -1399,6 +1527,49 @@ function logSwing(manual, ps) {
   }
   ballPromise.then(function (trail) {
     var result = analyzeSwing(trail, ballDiag);
+    // Tee LA estimate: standard track failed (or tracked with no LA) but
+    // 3+ post-contact points exist — wait briefly for the radar EV that
+    // constrains the fit, then estimate. No radar / bad fit = honest
+    // no-track with the tee reason in diagnostics, never a fake LA.
+    var teeTrail = ballDiag.teeTrail || (trail && trail.length >= 3 ? trail : null);
+    if ((!result.tracked || result.launchAngleDeg == null) &&
+        teeTrail && teeTrail.length >= 3) {
+      return waitForRadarMph(swingEntry, 2000).then(function (mph) {
+        var est = estimateTeeLaunchAngle(teeTrail, ballDiag, mph);
+        if (est.estimated) {
+          if (swingEntry && isFinite(mph)) {
+            swingEntry.radarMph = mph;
+            if (pendingRadar && pendingRadar.mph === mph) {
+              swingEntry.radarBasis = pendingRadar.basis; pendingRadar = null;
+            }
+          }
+          result = est;
+        } else if (!result.tracked && est.reason) {
+          result = { tracked: false, reason: result.reason + "; " + est.reason };
+        }
+        finishSwingResult(result, trail, ballDiag, swingEntry, saving);
+      });
+    }
+    finishSwingResult(result, trail, ballDiag, swingEntry, saving);
+  });
+}
+
+// Radar EV for the tee fit: already attached, held pending, or arriving
+// within timeoutMs. Resolves mph or null (estimator then fails closed).
+function waitForRadarMph(entry, timeoutMs) {
+  return new Promise(function (resolve) {
+    var t0 = Date.now();
+    (function poll() {
+      if (entry && isFinite(entry.radarMph)) return resolve(entry.radarMph);
+      if (pendingRadar && Date.now() - pendingRadar.at < 5000)
+        return resolve(pendingRadar.mph);
+      if (Date.now() - t0 >= timeoutMs) return resolve(null);
+      setTimeout(poll, 100);
+    })();
+  });
+}
+
+function finishSwingResult(result, trail, ballDiag, swingEntry, saving) {
     updateBallDiag(ballDiag, result, trail);
     if (saving && swingEntry) {
       swingEntry.result = result;
@@ -1408,8 +1579,8 @@ function logSwing(manual, ps) {
     }
     // Push to TV via CageCast — update the swing with measured metrics.
     // (The count-only push above already showed this swing on the TV.)
-    if (window.CageCast && CageCast.isConnected() && result.tracked &&
-        state.mode === "hitting") {
+    if (window.CageCast && CageCast.isConnected() &&
+        (result.tracked || result.estimated) && state.mode === "hitting") {
       CageCast.swing({
         n: state.swingCount, count: state.swingCount, mode: "hitting",
         exitVeloMph: result.exitVeloMph,
@@ -1422,16 +1593,17 @@ function logSwing(manual, ps) {
         at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
       });
     }
-    if (result.tracked) {
-      beep(1320, 120); // second, higher beep: the ball was tracked
+    if (result.tracked || result.estimated) {
+      beep(1320, 120); // second, higher beep: ball tracked / tee LA estimated
       state.lastSpeed.hitting = result.exitVeloMph;
       state.lastLA = result.launchAngleDeg;
       if (state.mode === "hitting") {
         mEV.textContent = result.exitVeloMph.toFixed(0) + " mph";
-        mLA.textContent = fmtLA(result.launchAngleDeg, 0);
+        // Tee LA is camera-estimated: ~ prefix, never dressed as measured.
+        mLA.textContent = (result.estimated ? "~" : "") +
+          fmtLA(result.launchAngleDeg, 0);
       }
     }
-  });
 }
 
 // Null LA = insufficient evidence (a worm-burner and a mis-track look
@@ -1451,7 +1623,8 @@ function updateBallDiag(diag, result, trail) {
   var sens = (typeof getBallSensitivity === "function") ? getBallSensitivity() : "?";
   var cam = video.videoWidth ? video.videoWidth + "x" + video.videoHeight : "no video";
   var parts = [
-    "⚾ Ball: " + (result && result.tracked ? "TRACKED" : "no track"),
+    "⚾ Ball: " + (result && result.tracked ? "TRACKED"
+      : result && result.estimated ? "TEE LA EST" : "no track"),
     "cam " + cam,
     "detector " + sens,
     "frames " + (diag.framesSearched || 0),
@@ -1465,8 +1638,15 @@ function updateBallDiag(diag, result, trail) {
   if (diag.fitStage) parts.push("fit: " + diag.fitStage);
   else if (typeof diag.fitRmsePx === "number")
     parts.push("fit rmse " + diag.fitRmsePx + "px");
-  if (result && result.tracked) {
-    parts.push("LA " + fmtLA(result.launchAngleDeg, 1));
+  if (diag.teePoints || diag.teeFailReason || diag.teeEstFailReason)
+    parts.push("tee pts " + (diag.teePoints || 0) +
+      (diag.teeFitRmsePx != null ? " rmse " + diag.teeFitRmsePx + "px" : "") +
+      (diag.teeEstFailReason ? " · " + diag.teeEstFailReason
+        : diag.teeFailReason ? " · " + diag.teeFailReason : ""));
+  if (result && (result.tracked || result.estimated)) {
+    parts.push("LA " + (result.estimated ? "~" : "") +
+      fmtLA(result.launchAngleDeg, 1) +
+      (result.estimated ? "±" + result.launchAngleErrDeg + "° est" : ""));
     var rangeFt = projectedRangeFt(result.exitVeloMph, result.launchAngleDeg);
     if (rangeFt) parts.push("~" + Math.round(rangeFt) + " ft projected (estimate)");
   }
@@ -1475,7 +1655,9 @@ function updateBallDiag(diag, result, trail) {
   el.textContent = parts.join(" · ");
   // Draw trail points on the overlay so he can see what was found.
   try {
-    var pts = (trail && trail.length) ? trail : (diag.trailPts || []);
+    var pts = (trail && trail.length) ? trail
+      : (diag.teeTrailPts && diag.teeTrailPts.length ? diag.teeTrailPts
+      : (diag.trailPts || []));
     if (pts.length && overlay.width) {
       octx.save();
       octx.fillStyle = "#ffd60a";
@@ -1514,12 +1696,13 @@ function renderSwing(entry) {
       (entry.radarBasis || "smartcoach") + ")"
     : "";
   var r = entry.result || {};
-  if (r.tracked) {
+  if (r.tracked || r.estimated) {
     div.className = "swing-card tracked";
     div.innerHTML = delBtn +
       "<h3>Hitting · Swing #" + entry.id + srcBadge + " — " + r.exitVeloMph.toFixed(0) + " mph</h3>" +
       '<div class="nums"><span>EV <b>' + r.exitVeloMph.toFixed(1) + " mph</b></span>" +
-      "<span>LA <b>" + fmtLA(r.launchAngleDeg, 1) + "</b></span>" +
+      "<span>LA <b>" + (r.estimated ? "~" : "") + fmtLA(r.launchAngleDeg, 1) +
+      (r.estimated ? "±" + r.launchAngleErrDeg + "° est" : "") + "</b></span>" +
       (projectedRangeFt(r.exitVeloMph, r.launchAngleDeg)
         ? "<span>Dist <b>~" + Math.round(projectedRangeFt(r.exitVeloMph, r.launchAngleDeg)) + " ft projected</b></span>"
         : "") +
@@ -2634,7 +2817,7 @@ document.addEventListener("cage-radar", function (ev) {
         launchAngleDeg: best.result && isFinite(best.result.launchAngleDeg) ? best.result.launchAngleDeg : null,
         // Radar-measured EV + camera LA/spray (when tracked) flies on TV;
         // radar alone (no LA) stays metrics-only.
-        flight: best.result && best.result.tracked
+        flight: best.result && (best.result.tracked || best.result.estimated)
           ? buildTvFlight(mph, best.result.launchAngleDeg, best.result.sprayDeg)
           : null,
         at: atLabel });
