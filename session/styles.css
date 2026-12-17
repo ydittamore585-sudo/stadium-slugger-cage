@@ -28,6 +28,8 @@ body {
 /* Collapsible Advanced drawer — everything a kid doesn't need mid-session */
 #advanced-setup { margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; }
 #advanced-setup summary { padding: 12px 0; cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
+#more-tools { margin: 12px 0 6px; border-top: 1px solid var(--line); }
+#more-tools summary { padding: 12px 0; cursor: pointer; font-weight: 700; font-size: 0.85rem; color: var(--dim); letter-spacing: .12em; text-transform: uppercase; }
 #advanced-setup #controls { display: flex; gap: 10px; margin: 10px 0; }
 #advanced-setup #controls button { flex: 1; }
 /* On-video camera state banner (2026-12-10): plain-words truth about the
@@ -50,6 +52,26 @@ body {
   letter-spacing: .06em; background: var(--panel); color: var(--dim);
 }
 .status.recording { background: #12351f; color: var(--good); }
+#session-status { display: block; margin: 8px 0; text-align: center; }
+/* Mode toggle: two big tap targets, plain labels (2026-12-16). */
+#mode-toggle { display: flex; gap: 10px; margin: 10px 0; }
+.mode-btn {
+  flex: 1; padding: 18px 10px; font-size: 1.25rem; font-weight: 800;
+  border-radius: 14px; cursor: pointer;
+  border: 3px solid var(--line); background: var(--card); color: var(--dim);
+}
+.mode-btn.active { border-color: var(--accent); color: var(--fg); background: #2a2110; }
+/* Main bar: count, BIG last speed, Cast — nothing else. */
+#main-bar { display: grid; grid-template-columns: 1fr 1.6fr 1.2fr; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+#main-bar .metric { display: flex; flex-direction: column; justify-content: center; }
+#main-bar .metric.speed .value { font-size: 2.6rem; line-height: 1.05; color: var(--accent); }
+#btn-cast {
+  padding: 16px 10px; font-size: 1.15rem; font-weight: 800; cursor: pointer;
+  border: none; border-radius: 14px; background: var(--accent); color: #0a0e14;
+}
+#btn-cast.casting { background: var(--good); }
+.metric-la { text-align: center; color: var(--dim); font-size: 0.85rem; margin-bottom: 6px; }
+.metric-la .label { text-transform: uppercase; letter-spacing: .1em; font-weight: 700; font-size: 0.7rem; }
 #camera-wrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
 #cam, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #overlay { pointer-events: none; }

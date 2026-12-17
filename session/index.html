@@ -8,17 +8,24 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>Cage Session — Stadium Slugger</title>
-<link rel="stylesheet" href="styles.css?v=20261210b">
+<link rel="stylesheet" href="styles.css?v=20261216c">
 </head>
 <body>
 <div id="app">
   <header id="topbar">
     <h1><span class="slugger">STADIUM</span> SLUGGER <span class="page-tag">CAGE SESSION</span> <span id="build-tag-top" style="font-size:12px;font-weight:normal;opacity:.65" title="Build running on this device — both devices should match"></span></h1>
-    <div id="session-status" class="status idle">Starting camera…</div>
-    <div id="radar-header" style="font-size:12px;opacity:.8"></div>
-    <button id="btn-start" class="big">▶ Start Session</button>
+    <button id="btn-start" class="big">▶ Start</button>
     <button id="btn-stop" class="big hidden" disabled>■ Stop</button>
   </header>
+  <div id="session-status" class="status idle">Starting camera…</div>
+
+  <!-- Main screen essentials only (Yancy, 2026-12-16): mode, camera,
+       count, big last speed, Cast, Start/Stop. Everything else lives
+       in the Advanced drawer below. -->
+  <div id="mode-toggle" role="group" aria-label="Hitting or pitching">
+    <button id="mode-hitting" class="mode-btn active">🏏 Hitting</button>
+    <button id="mode-pitching" class="mode-btn">⚾ Pitching</button>
+  </div>
 
   <div id="camera-wrap">
     <video id="cam" autoplay playsinline muted></video>
@@ -27,19 +34,65 @@
     <div id="ball-markers"></div>
     <div id="feed-state" class="hidden"></div>
   </div>
-  <div id="camera-hint">Camera goes 4 ft high, ~6 ft behind the plate, ~6.5 ft toward 1st base.</div>
+  <div id="main-bar">
+    <div class="metric"><span class="label" id="m-count-label">Swings</span><span id="m-swings" class="value">0</span></div>
+    <div class="metric speed"><span class="label" id="m-speed-label">Last EV</span><span id="m-ev" class="value">—</span></div>
+    <button id="btn-cast" title="Cast to the TV">📺 Cast to TV</button>
+  </div>
+  <div id="m-la-wrap" class="metric-la"><span class="label">Last LA</span> <span id="m-la">—</span> · <span class="label">Recording</span> <span id="m-rec">—</span></div>
 
-  <!-- One Advanced drawer holds everything a kid doesn't need mid-session:
-       camera/mic pickers, phone broadcast, calibration, crack detect,
-       GoPro, sound, and the manual Mark button. The session itself is
-       just the big preview + Start/Stop above. -->
+  <!-- One Advanced drawer holds everything else: camera/mic pickers,
+       phone broadcast, calibration, crack detect, Smart Coach connect,
+       ball diagnostics, packet log, Clear, downloads, GoPro, sound,
+       and the manual Mark button. -->
   <details id="advanced-setup">
     <summary>Advanced — camera, sound &amp; TV</summary>
     <div class="row" style="margin:10px 0">
-      <button id="btn-mark" class="btn hidden" title="Log a swing manually — ground truth for detector tuning">✋ Mark swing</button>
-      <button id="btn-cast" class="btn ghost" title="Cast to the TV">📺 Cast to TV</button>
       <button id="btn-radar" class="btn ghost" title="Pair Pocket Radar Smart Coach over Bluetooth">📡 Connect Smart Coach</button>
+      <span id="radar-header" style="font-size:12px;opacity:.8"></span>
       <span id="radar-status" style="font-size:12px;opacity:.8"></span>
+      <span id="bridge-status" style="font-size:12px;opacity:.8"></span>
+    </div>
+    <div class="row" style="margin:10px 0">
+      <button id="btn-clear-swings" class="btn ghost" title="Clear the current mode's log">Clear log</button>
+    </div>
+  <div id="camera-picker-row" style="display:flex;gap:8px;align-items:center;margin:0 0 12px;">
+    <label for="camera-select" style="font-size:0.85rem;color:#9fb0d0;white-space:nowrap;">Camera:</label>
+    <select id="camera-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#f2f5f9;font-size:0.85rem;">
+      <option value="">Detecting cameras…</option>
+    </select>
+    <button id="camera-rescan" title="Re-scan for cameras" style="padding:10px 12px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#8b94a3;cursor:pointer;">↻</button>
+  </div>
+
+  <div id="crack-row" class="row" style="align-items:center">
+    <button id="crack-toggle" class="btn ghost" title="Detect swings by the crack of the bat on the microphone — works at any camera distance">🎤 Crack detect: on</button>
+    <label title="Bat-crack mic sensitivity. Strict rejects talking; if real cracks stop counting, step down to Normal, then Sensitive.">Crack mic
+      <select id="crack-sens">
+        <option value="strict" selected>Strict (no voice)</option>
+        <option value="normal">Normal</option>
+        <option value="sensitive">Sensitive</option>
+      </select>
+    </label>
+    <div id="audio-meter" title="Live mic level in the bat-crack band — clap to test" style="position:relative;flex:1;height:10px;background:#0a0e14;border-radius:6px;border:1px solid #1c2330;overflow:hidden;min-width:60px"><div id="audio-fill" style="height:100%;width:0%;background:#ffb020;transition:width 120ms linear"></div></div>
+    <span id="crack-status" style="font-size:12px;opacity:.7;white-space:nowrap"></span>
+  </div>
+  <div id="detector-row" class="row" style="align-items:center">
+    <label id="sens-wrap" title="Swing + ball detector sensitivity. Sensitive also lowers the ball brightness gates for dim garages.">Detector
+      <select id="motion-sens">
+        <option value="calm">Calm</option>
+        <option value="normal" selected>Normal</option>
+        <option value="sensitive">Sensitive</option>
+      </select>
+    </label>
+  </div>
+  <div id="ball-diag" title="What the ball detector saw on the last swing: frames searched, blob/streak points, best scores vs gates, and why it failed if it did. Moving ball only — a tee ball is invisible by design." style="font-size:12px;opacity:.85;margin-top:4px">⚾ Ball: no swing analyzed yet — moving ball only (tee ball invisible by design)</div>
+  <details id="more-tools">
+    <summary>More tools</summary>
+    <div id="camera-hint">Camera goes 4 ft high, ~6 ft behind the plate, ~6.5 ft toward 1st base.</div>
+    <div class="row" style="margin:10px 0">
+      <button id="btn-mark" class="btn hidden" title="Log a swing manually — ground truth for detector tuning">✋ Mark swing</button>
+      <button id="btn-download" class="btn ghost hidden" disabled>⬇ Download Swing Log</button>
+      <button id="btn-download-swings" class="btn ghost" title="Download every captured swing clip as one .zip file">⬇ Swings (.zip)</button>
     </div>
   <div id="source-picker">
     <button id="src-local" class="src active">📷 This device's camera</button>
@@ -49,13 +102,6 @@
   <div style="margin:0 0 12px;">
     <button id="btn-calibrate" class="hidden" title="Tap known points to calibrate the camera">📐 Calibrate camera</button>
   </div>
-  <div id="camera-picker-row" style="display:flex;gap:8px;align-items:center;margin:0 0 12px;">
-    <label for="camera-select" style="font-size:0.85rem;color:#9fb0d0;white-space:nowrap;">Camera:</label>
-    <select id="camera-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#f2f5f9;font-size:0.85rem;">
-      <option value="">Detecting cameras…</option>
-    </select>
-    <button id="camera-rescan" title="Re-scan for cameras" style="padding:10px 12px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#8b94a3;cursor:pointer;">↻</button>
-  </div>
   <div id="mic-picker-row" style="display:flex;gap:8px;align-items:center;margin:0 0 12px;">
     <label for="mic-select" style="font-size:0.85rem;color:#9fb0d0;white-space:nowrap;">Mic:</label>
     <select id="mic-select" style="flex:1;min-width:0;padding:10px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#f2f5f9;font-size:0.85rem;">
@@ -63,7 +109,6 @@
     </select>
     <button id="mic-rescan" title="Re-scan for microphones" style="padding:10px 12px;border-radius:10px;border:2px solid #1c2330;background:#10161f;color:#8b94a3;cursor:pointer;">↻</button>
   </div>
-
   <div id="cast-panel" class="hidden">
     <div id="cast-status"></div>
     <div id="cast-health" class="hidden"></div>
@@ -146,29 +191,10 @@
     <div id="ball-list" class="hint" style="margin-top:4px"></div>
   </div>
 
-  <div id="motion-tuning">
-    <label id="sens-wrap" title="Swing + ball detector sensitivity. Sensitive also lowers the ball brightness gates for dim garages.">Detector
-      <select id="motion-sens">
-        <option value="calm">Calm</option>
-        <option value="normal" selected>Normal</option>
-        <option value="sensitive">Sensitive</option>
-      </select>
-    </label>
-    <div id="motion-meter" title="Live motion level — swings spike past the yellow line"><div id="motion-fill"></div><div id="motion-thresh"></div></div>
-    <button id="crack-toggle" class="btn ghost" title="Detect swings by the crack of the bat on the microphone — works at any camera distance">🎤 Crack detect: on</button>
+  <div class="row" style="align-items:center">
     <button id="bat-cal-btn" class="btn ghost" title="Learn the crack sound of your bats — hit 3 balls with each bat and I'll set the trigger from the real sound">🏏 Calibrate bats</button>
-    <label title="Bat-crack mic sensitivity. Strict rejects talking; if real cracks stop counting, step down to Normal, then Sensitive.">Crack mic
-      <select id="crack-sens">
-        <option value="strict" selected>Strict (no voice)</option>
-        <option value="normal">Normal</option>
-        <option value="sensitive">Sensitive</option>
-      </select>
-    </label>
-    <div id="audio-meter" title="Live mic level in the bat-crack band — clap to test" style="position:relative;flex:1;height:10px;background:#0a0e14;border-radius:6px;border:1px solid #1c2330;overflow:hidden;min-width:60px"><div id="audio-fill" style="height:100%;width:0%;background:#ffb020;transition:width 120ms linear"></div></div>
-    <span id="crack-status" style="font-size:12px;opacity:.7;white-space:nowrap"></span>
+    <div id="motion-meter" title="Live motion level — swings spike past the yellow line"><div id="motion-fill"></div><div id="motion-thresh"></div></div>
   </div>
-
-  <div id="ball-diag" title="What the ball detector saw on the last swing: frames searched, blob/streak points, best scores vs gates, and why it failed if it did. Moving ball only — a tee ball is invisible by design." style="font-size:12px;opacity:.85;margin-top:4px">⚾ Ball: no swing analyzed yet — moving ball only (tee ball invisible by design)</div>
   <pre id="radar-log" style="font-size:11px;opacity:.7;max-height:90px;overflow:auto"></pre>
   <div id="controls">
     <button id="btn-gopro-ble" title="Pair with the GoPro over Bluetooth — disconnect Quik first, camera takes one connection">🔵 Connect GoPro</button>
@@ -192,19 +218,9 @@
     <div id="profile-warn"></div>
   </details>
   </details>
-  <div id="controls2">
-    <button id="btn-download" class="hidden" disabled>⬇ Download Swing Log</button>
-    <button id="btn-download-swings" title="Download every captured swing clip as one .zip file">⬇ Swings (.zip)</button>
-  </div>
+  </details>
 
-  <div id="live-metrics">
-    <div class="metric"><span class="label">Swings</span><span id="m-swings" class="value">0</span></div>
-    <div class="metric"><span class="label">Last EV</span><span id="m-ev" class="value">—</span></div>
-    <div class="metric"><span class="label">Last LA</span><span id="m-la" class="value">—</span></div>
-    <div class="metric"><span class="label">Recording</span><span id="m-rec" class="value">—</span></div>
-  </div>
-
-  <h2>Swing Log <button id="btn-clear-swings" title="Delete all swing entries">Clear</button> <span id="clip-status" class="clip-status"></span></h2>
+  <h2><span id="log-title">Swing Log</span> <span id="clip-status" class="clip-status"></span></h2>
   <div id="swing-log"><p class="empty">No swings yet. Take a cut.</p></div>
 
   <footer id="build-bar">
@@ -213,7 +229,7 @@
   </footer>
 </div>
 <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
-<script src="../cast/cast-sender.js?v=20260923p"></script>
+<script src="../cast/cast-sender.js?v=20261216c"></script>
 <script src="../calibration-wizard/calibration.js?v=20260920c"></script>
 <script src="vendor/qrcode.min.js?v=20260920c"></script>
 <script src="vendor/jsqr.min.js?v=20260920c"></script>
@@ -226,7 +242,7 @@
 <script src="audio-crack.js?v=20261216b"></script>
 <script src="clip-assemble.js?v=20260923z"></script>
 <script src="ball-detect.js?v=20261004a"></script>
-<script src="session.js?v=20261216b"></script>
+<script src="session.js?v=20261216c"></script>
 <script src="gopro-bridge.js?v=20260919e"></script>
 <script src="radar.js?v=20261216b"></script>
 </body>

@@ -722,7 +722,7 @@ function synthTrail(sb, opts) {
   check("crack toggle ships showing on",
     html.indexOf("🎤 Crack detect: on") >= 0);
   check("session.js version bumped for this change",
-    html.indexOf("session.js?v=20261214b") >= 0);
+    html.indexOf("session.js?v=20261216c") >= 0);
 })();
 
 console.log(failures ? "\n" + failures + " FAILURES" : "\nall pass");

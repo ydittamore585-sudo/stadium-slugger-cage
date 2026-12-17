@@ -129,7 +129,10 @@ function refreshStatusText() {
     // a healthy "Recording" pill over a dead feed.
     text = "● Recording — no video! Check the camera";
   } else if (state.recording) {
-    text = "● Recording — " + state.swingCount + " swing" + (state.swingCount === 1 ? "" : "s");
+    var mc = state.mode === "pitching" ? state.pitchCount : state.swingCount;
+    var noun = state.mode === "pitching" ? (mc === 1 ? "pitch" : "pitches")
+                                        : (mc === 1 ? "swing" : "swings");
+    text = "● Recording — " + mc + " " + noun;
   } else if (feedWatch.frozen) {
     text = "No video — check the camera";
   } else if (cameraLive() && autoStartArmed()) {
@@ -221,7 +224,7 @@ if (window.CageCast && btnCast) {
     appId: castAppId || '62FE612A',
     button: btnCast,
     onStateChange: function(connected) {
-      if (connected) CageCast.session(cameraLive() ? 'live' : 'idle');
+      if (connected) pushModeToTv();
     }
   });
 }
@@ -273,8 +276,15 @@ var state = {
   mediaRecorder: null,
   recordedChunks: [],
   sessionStart: 0,
+  // Hitting / Pitching modes (2026-12-16): separate logs and counts.
+  // Switching modes never clears the other mode's log.
+  mode: "hitting", // restored from localStorage just below
   swings: [],
   swingCount: 0,
+  pitches: [],
+  pitchCount: 0,
+  lastSpeed: { hitting: null, pitching: null },
+  lastLA: null,
   stream: null,
   // Step 9: stream-lifecycle forensics.
   streamGaps: [],   // [{startSec, endSec}] — the inbound feed was dead
@@ -282,6 +292,113 @@ var state = {
   gapStart: 0,      // session-seconds when the current gap began
   clipMime: null    // MIME string chosen for the clip recorder
 };
+
+/* Hitting / Pitching modes. Pure helpers first (unit-tested verbatim):
+   labels, entry timestamps, nearest-entry radar attach, swing gating. */
+var MODE_KEY = "cage.mode";
+function normalizeMode(m) { return m === "pitching" ? "pitching" : "hitting"; }
+function loadModePref() {
+  try { return normalizeMode(localStorage.getItem(MODE_KEY)); }
+  catch (e) { return "hitting"; }
+}
+function modeLabels(mode) {
+  return normalizeMode(mode) === "pitching"
+    ? { count: "Pitches", speed: "Last Pitch", log: "Pitch Log",
+        empty: "No pitches yet. Throw one.", kind: "Pitch" }
+    : { count: "Swings", speed: "Last EV", log: "Swing Log",
+        empty: "No swings yet. Take a cut.", kind: "Swing" };
+}
+function entryTimeMs(entry) {
+  if (!entry) return NaN;
+  if (typeof entry.atMs === "number") return entry.atMs;
+  return Date.parse(entry.time);
+}
+function findNearestEntry(entries, atMs, windowMs) {
+  var best = null, bestDt = windowMs;
+  (entries || []).forEach(function (e) {
+    var dt = Math.abs(entryTimeMs(e) - atMs);
+    if (isFinite(dt) && dt < bestDt) { bestDt = dt; best = e; }
+  });
+  return best;
+}
+function shouldLogSwing(mode) { return normalizeMode(mode) === "hitting"; }
+function modeCount(mode) {
+  return normalizeMode(mode) === "pitching" ? state.pitchCount : state.swingCount;
+}
+function modeEntries(mode) {
+  return normalizeMode(mode) === "pitching" ? state.pitches : state.swings;
+}
+function lastModeSpeed(mode) {
+  mode = normalizeMode(mode);
+  if (state.lastSpeed[mode] != null) return state.lastSpeed[mode];
+  var entries = modeEntries(mode);
+  for (var i = entries.length - 1; i >= 0; i--) {
+    var e = entries[i];
+    if (typeof e.radarMph === "number") return e.radarMph;
+    if (typeof e.mph === "number") return e.mph;
+    if (e.result && e.result.tracked) return e.result.exitVeloMph;
+  }
+  return null;
+}
+// TV shows the current mode, its count, and its last measured speed.
+// No speed yet = reset (zeroes TV) then session, so the mode label and
+// a clean count are what the cage sees after a switch or a clear.
+function pushModeToTv() {
+  if (!window.CageCast || !CageCast.isConnected()) return;
+  var mode = state.mode, speed = lastModeSpeed(mode);
+  if (speed == null) {
+    CageCast.reset(mode);
+  } else {
+    CageCast.swing({
+      n: modeCount(mode), mode: mode, exitVeloMph: speed,
+      launchAngleDeg: mode === "hitting" ? state.lastLA : null,
+      flight: null,
+      at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
+    });
+  }
+  CageCast.session(cameraLive() ? 'live' : 'idle',
+    mode === "pitching" ? 'Pitching' : 'Hitting', mode);
+}
+function updateModeUI() {
+  var labels = modeLabels(state.mode);
+  var bh = document.getElementById("mode-hitting");
+  var bp = document.getElementById("mode-pitching");
+  if (bh) bh.classList.toggle("active", state.mode === "hitting");
+  if (bp) bp.classList.toggle("active", state.mode === "pitching");
+  var cl = document.getElementById("m-count-label");
+  if (cl) cl.textContent = labels.count;
+  var sl = document.getElementById("m-speed-label");
+  if (sl) sl.textContent = labels.speed;
+  var lt = document.getElementById("log-title");
+  if (lt) lt.textContent = labels.log;
+  mSwings.textContent = modeCount(state.mode);
+  var speed = lastModeSpeed(state.mode);
+  mEV.textContent = speed == null ? "—" : Math.round(speed) + " mph";
+  mLA.textContent = state.mode === "hitting" ? fmtLA(state.lastLA, 0) : "—";
+  var laWrap = document.getElementById("m-la-wrap");
+  if (laWrap) laWrap.style.display = state.mode === "hitting" ? "" : "none";
+  // Manual swing mark only makes sense hitting; pitch entries come
+  // from the radar itself.
+  if (btnMark) btnMark.classList.toggle("hidden",
+    !(state.recording && state.mode === "hitting"));
+  renderLog();
+  refreshStatusText();
+}
+function setMode(mode) {
+  mode = normalizeMode(mode);
+  if (mode === state.mode) { updateModeUI(); return; }
+  state.mode = mode;
+  try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
+  updateModeUI();
+  pushModeToTv();
+}
+state.mode = loadModePref();
+(function () {
+  var bh = document.getElementById("mode-hitting");
+  var bp = document.getElementById("mode-pitching");
+  if (bh) bh.addEventListener("click", function () { setMode("hitting"); });
+  if (bp) bp.addEventListener("click", function () { setMode("pitching"); });
+})();
 
 // Processing canvas (downscaled for speed).
 var proc = document.createElement("canvas");
@@ -878,6 +995,17 @@ var VPERP_NOISE_PXPS = 45;    // 1.5 px/frame @ 30 fps: below this, LA is noise
 var CONTACT_LAG_S = 1 / 30;   // first trail point lags contact by ~1 frame;
                               // vz is gravity-corrected back to contact time
 
+// Projected carry from fitted EV+LA, no-drag projectile range. This is
+// an ESTIMATE for display (same formula the TV receiver draws with),
+// never a measured landing spot. Null without a real LA.
+function projectedRangeFt(exitVeloMph, launchAngleDeg) {
+  if (!isFinite(exitVeloMph) || !isFinite(launchAngleDeg)) return null;
+  var vFps = exitVeloMph * 5280 / 3600;
+  var theta = launchAngleDeg * Math.PI / 180;
+  var rangeFt = (vFps * vFps * Math.sin(2 * theta)) / 32.2;
+  return isFinite(rangeFt) && rangeFt > 0 ? rangeFt : null;
+}
+
 function analyzeSwing(trail, diag) {
   diag = diag || {}; // forensics sink: fitStage / fitRmsePx / fitSpeedMph
   if (!trail) {
@@ -1083,6 +1211,7 @@ function preservePreRoll(tSpike) {
 }
 
 function onSpike(spike) {
+  if (!shouldLogSwing(state.mode)) return; // pitching: radar logs pitches
   // Preserve the pre-roll window immediately (time-based, not count-based).
   var tSpike = spike.t;
   var preChunks = preservePreRoll(tSpike);
@@ -1125,6 +1254,7 @@ function markSwingManual() {
 //     null for manual (starts its own ball track + clip).
 var RECALL_LINK_MS = 1500;
 function logSwing(manual, ps) {
+  if (!shouldLogSwing(state.mode)) return; // crack/motion never log pitches
   var now = Date.now();
   if (!manual) {
     if (now < swingCooldownUntil) return;
@@ -1142,7 +1272,7 @@ function logSwing(manual, ps) {
   // when the ball flight is measured.)
   if (window.CageCast && CageCast.isConnected()) {
     CageCast.swing({
-      n: state.swingCount,
+      n: state.swingCount, mode: "hitting",
       at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
     });
   }
@@ -1161,7 +1291,9 @@ function logSwing(manual, ps) {
     swingEntry = {
       id: state.swings.length + 1,
       liveN: state.swingCount,
-      time: new Date().toISOString(),
+      mode: "hitting",
+      atMs: now,
+      time: new Date(now).toISOString(),
       sessionTimeSec: (now - state.sessionStart) / 1000,
       manual: !!manual,
       // Detector state at mark time — for later recall comparison.
@@ -1211,13 +1343,14 @@ function logSwing(manual, ps) {
       swingEntry.result = result;
       swingEntry.ballDiag = ballDiag; // forensics: blob/streak points, gate margins
       state.swings.push(swingEntry);
-      renderSwing(swingEntry);
+      if (state.mode === "hitting") renderSwing(swingEntry);
     }
     // Push to TV via CageCast — update the swing with measured metrics.
     // (The count-only push above already showed this swing on the TV.)
-    if (window.CageCast && CageCast.isConnected() && result.tracked) {
+    if (window.CageCast && CageCast.isConnected() && result.tracked &&
+        state.mode === "hitting") {
       CageCast.swing({
-        n: state.swingCount,
+        n: state.swingCount, mode: "hitting",
         exitVeloMph: result.exitVeloMph,
         launchAngleDeg: result.launchAngleDeg,
         // TV ball-flight plan, when the analyzer has one. analyzeSwing
@@ -1231,8 +1364,12 @@ function logSwing(manual, ps) {
     }
     if (result.tracked) {
       beep(1320, 120); // second, higher beep: the ball was tracked
-      mEV.textContent = result.exitVeloMph.toFixed(0) + " mph";
-      mLA.textContent = fmtLA(result.launchAngleDeg, 0);
+      state.lastSpeed.hitting = result.exitVeloMph;
+      state.lastLA = result.launchAngleDeg;
+      if (state.mode === "hitting") {
+        mEV.textContent = result.exitVeloMph.toFixed(0) + " mph";
+        mLA.textContent = fmtLA(result.launchAngleDeg, 0);
+      }
     }
   });
 }
@@ -1263,6 +1400,16 @@ function updateBallDiag(diag, result, trail) {
   ];
   if (diag.failReason) parts.push("fail: " + diag.failReason);
   else if (result && !result.tracked && result.reason) parts.push(result.reason);
+  // Trajectory fit forensics: stage/RMSE/LA/projected carry, so a cage
+  // test can read back exactly where the pipeline landed.
+  if (diag.fitStage) parts.push("fit: " + diag.fitStage);
+  else if (typeof diag.fitRmsePx === "number")
+    parts.push("fit rmse " + diag.fitRmsePx + "px");
+  if (result && result.tracked) {
+    parts.push("LA " + fmtLA(result.launchAngleDeg, 1));
+    var rangeFt = projectedRangeFt(result.exitVeloMph, result.launchAngleDeg);
+    if (rangeFt) parts.push("~" + Math.round(rangeFt) + " ft projected (estimate)");
+  }
   if ((diag.blobPoints || 0) + (diag.streakPoints || 0) === 0)
     parts.push("camera saw no moving ball — check light, side-on angle, Detector=Sensitive in dim shed");
   el.textContent = parts.join(" · ");
@@ -1289,7 +1436,7 @@ function updateBallDiag(diag, result, trail) {
 }
 
 function renderSwing(entry) {
-  if (pendingRadar && Math.abs(entry.time - pendingRadar.at) < 5000) {
+  if (pendingRadar && Math.abs(entryTimeMs(entry) - pendingRadar.at) < 5000) {
     entry.radarMph = pendingRadar.mph; entry.radarBasis = pendingRadar.basis;
     pendingRadar = null;
   }
@@ -1297,19 +1444,27 @@ function renderSwing(entry) {
   if (empty) empty.remove();
   var div = document.createElement("div");
   div.dataset.swingId = entry.id;
-  var delBtn = '<button class="swing-del" data-id="' + entry.id + '" title="Delete this entry">✕</button>';
+  div.dataset.mode = "hitting";
+  var delBtn = '<button class="swing-del" data-id="' + entry.id + '" data-mode="hitting" title="Delete this entry">✕</button>';
   var srcBadge = entry.manual
     ? ' <span class="src-badge manual">MANUAL</span>'
     : ' <span class="src-badge auto">AUTO</span>';
-  var r = entry.result;
+  var radarNote = (typeof entry.radarMph === "number")
+    ? " · Radar " + entry.radarMph + " mph (measured, " +
+      (entry.radarBasis || "smartcoach") + ")"
+    : "";
+  var r = entry.result || {};
   if (r.tracked) {
     div.className = "swing-card tracked";
     div.innerHTML = delBtn +
-      "<h3>Swing #" + entry.id + srcBadge + " — " + r.exitVeloMph.toFixed(0) + " mph</h3>" +
+      "<h3>Hitting · Swing #" + entry.id + srcBadge + " — " + r.exitVeloMph.toFixed(0) + " mph</h3>" +
       '<div class="nums"><span>EV <b>' + r.exitVeloMph.toFixed(1) + " mph</b></span>" +
       "<span>LA <b>" + fmtLA(r.launchAngleDeg, 1) + "</b></span>" +
+      (projectedRangeFt(r.exitVeloMph, r.launchAngleDeg)
+        ? "<span>Dist <b>~" + Math.round(projectedRangeFt(r.exitVeloMph, r.launchAngleDeg)) + " ft projected</b></span>"
+        : "") +
       "<span>Direction <b>" + r.direction + "</b></span></div>" +
-      '<div class="note">' + r.note + " · " +
+      '<div class="note">' + r.note + radarNote + " · " +
       new Date(entry.time).toLocaleTimeString() + "</div>";
   } else {
     div.className = "swing-card notracked";
@@ -1320,10 +1475,46 @@ function renderSwing(entry) {
         (bd.failReason ? " (" + bd.failReason + ")" : "") + "."
       : "";
     div.innerHTML = delBtn +
-      "<h3>Swing #" + entry.id + srcBadge + " — no track</h3>" +
-      '<div class="note">' + r.reason + "." + diagNote + " No numbers fabricated.</div>";
+      "<h3>Hitting · Swing #" + entry.id + srcBadge + " — " +
+      (typeof entry.radarMph === "number" ? entry.radarMph + " mph" : "no track") + "</h3>" +
+      '<div class="note">' + (r.reason || "no track") + "." + diagNote + radarNote +
+      " No numbers fabricated.</div>";
   }
   swingLogEl.prepend(div);
+  return div;
+}
+
+function renderPitch(entry) {
+  var empty = swingLogEl.querySelector(".empty");
+  if (empty) empty.remove();
+  var div = document.createElement("div");
+  div.dataset.swingId = entry.id;
+  div.dataset.mode = "pitching";
+  div.className = "swing-card tracked";
+  div.innerHTML =
+    '<button class="swing-del" data-id="' + entry.id + '" data-mode="pitching" title="Delete this entry">✕</button>' +
+    "<h3>Pitching · Pitch #" + entry.id + " — " + entry.mph + " mph</h3>" +
+    '<div class="note">Radar ' + entry.mph + " mph (measured, " +
+    (entry.basis || "smartcoach") + ") · " +
+    new Date(entry.time).toLocaleTimeString() + "</div>";
+  swingLogEl.prepend(div);
+  return div;
+}
+
+// Rebuild the visible log for the current mode only. The other mode's
+// entries stay in state untouched.
+function renderLog() {
+  if (!swingLogEl) return;
+  swingLogEl.innerHTML = "";
+  var entries = modeEntries(state.mode);
+  if (!entries.length) {
+    swingLogEl.innerHTML = '<p class="empty">' + modeLabels(state.mode).empty + "</p>";
+    return;
+  }
+  // Oldest first through prepend = newest on top.
+  entries.forEach(function (e) {
+    if (state.mode === "pitching") renderPitch(e); else renderSwing(e);
+  });
 }
 
 // False alarms happen (walk-throughs, net wobble): let the user delete them.
@@ -1331,50 +1522,58 @@ swingLogEl.addEventListener("click", function (ev) {
   var btn = ev.target && ev.target.closest ? ev.target.closest(".swing-del") : null;
   if (!btn) return;
   var id = +btn.getAttribute("data-id");
-  var card = swingLogEl.querySelector('[data-swing-id="' + id + '"]');
+  var mode = normalizeMode(btn.getAttribute("data-mode") || state.mode);
+  var card = swingLogEl.querySelector('[data-swing-id="' + id + '"][data-mode="' + mode + '"]');
   if (card) card.remove();
-  state.swings = state.swings.filter(function (s) { return s.id !== id; });
-  for (var i = swingClips.length - 1; i >= 0; i--) {
-    if (swingClips[i].id === id) swingClips.splice(i, 1);
+  if (mode === "pitching") {
+    state.pitches = state.pitches.filter(function (s) { return s.id !== id; });
+  } else {
+    state.swings = state.swings.filter(function (s) { return s.id !== id; });
+    for (var i = swingClips.length - 1; i >= 0; i--) {
+      if (swingClips[i].id === id) swingClips.splice(i, 1);
+    }
   }
-  if (!swingLogEl.querySelector(".swing-card")) {
-    swingLogEl.innerHTML = '<p class="empty">No swings yet. Take a cut.</p>';
-  }
+  if (!swingLogEl.querySelector(".swing-card")) renderLog();
 });
 
-// Wipe the slate: clears the log, pending clips, and the swing counter.
+// Wipe the slate for the CURRENT mode only: its log, count, last speed,
+// and the TV. The other mode's log is untouched.
 // In-page two-tap confirm (2026-12-16): native confirm() can't be driven
 // remotely and left the TV showing the old count. First tap arms the
 // button ("Tap again to clear"), second tap within 4s clears page + TV.
 var clearArmTimer = null;
 document.getElementById("btn-clear-swings").addEventListener("click", function () {
   var btn = this;
-  if (!state.swings.length && !swingLogEl.querySelector(".swing-card")) return;
+  if (!modeEntries(state.mode).length && !modeCount(state.mode)) return;
   if (!btn.dataset.armed) {
     btn.dataset.armed = "1";
     btn.textContent = "Tap again to clear";
     clearArmTimer = setTimeout(function () {
       delete btn.dataset.armed;
-      btn.textContent = "Clear";
+      btn.textContent = "Clear log";
     }, 4000);
     return;
   }
   clearTimeout(clearArmTimer);
   delete btn.dataset.armed;
-  btn.textContent = "Clear";
-  state.swings = [];
-  state.swingCount = 0;
-  swingClips.length = 0;
-  mSwings.textContent = "0";
-  mEV.textContent = "—";
-  mLA.textContent = "—";
-  swingLogEl.innerHTML = '<p class="empty">No swings yet. Take a cut.</p>';
-  // Reset the TV display too (receiver onReset zeroes count/EV/LA) — a
-  // session-state message alone left the old count on screen.
-  if (window.CageCast && CageCast.isConnected()) {
-    CageCast.reset();
-    CageCast.session(cameraLive() ? 'live' : 'idle', 'New session');
+  btn.textContent = "Clear log";
+  if (state.mode === "pitching") {
+    state.pitches = [];
+    state.pitchCount = 0;
+    state.lastSpeed.pitching = null;
+  } else {
+    state.swings = [];
+    state.swingCount = 0;
+    state.lastSpeed.hitting = null;
+    state.lastLA = null;
+    swingClips.length = 0;
+    pendingRadar = null;
   }
+  updateModeUI();
+  // Reset the TV display too (receiver onReset zeroes count/speed and
+  // keeps the mode label) — a session-state message alone left the old
+  // count on screen.
+  pushModeToTv();
 });
 
 function drawSwingMarker() {
@@ -1901,7 +2100,10 @@ function maybeAutoStart() {
 function startSession() {
   autoStartDone = true; // a started session (auto or manual) spends the auto-start
   state.swings = [];
-  // state.swingCount (live counter) keeps going — the TV shows every swing.
+  state.pitches = [];
+  state.lastSpeed = { hitting: null, pitching: null };
+  state.lastLA = null;
+  // Live counters keep going — the TV shows every swing/pitch.
   state.sessionStart = Date.now();
   state.streamGaps = [];   // Step 9: reset the stream-death ledger
   state.streamOK = true;
@@ -1912,8 +2114,7 @@ function startSession() {
     state.streamStart = window.__streamFingerprint
       ? JSON.parse(JSON.stringify(window.__streamFingerprint)) : null;
   } catch (e) { state.streamStart = null; }
-  swingLogEl.innerHTML = '<p class="empty">No swings yet. Take a cut.</p>';
-  mSwings.textContent = "0"; mEV.textContent = "—"; mLA.textContent = "—";
+  renderLog();
 
   // Wake lock: a phone running the session solo must not sleep mid-session.
   try {
@@ -1923,15 +2124,16 @@ function startSession() {
   } catch (e) {}
 
   state.recording = true;
+  updateModeUI();
   refreshStatusText();
-  if (window.CageCast && CageCast.isConnected()) CageCast.session('live', 'Saving swings');
+  pushModeToTv();
   ensureClipRing(); // ring starts when the camera goes live
   // (attachLocalStream/onRemoteStream) and stays buffered — never throw
   // away pre-Save history. Restarts only on a stream switch.
   btnStart.classList.add("hidden");
   btnStop.classList.remove("hidden");
   btnStop.disabled = false;
-  if (btnMark) btnMark.classList.remove("hidden");
+  updateModeUI();
   btnDownload.classList.add("hidden");
   document.getElementById("camera-hint").style.display = "none";
   mRec.textContent = clipToggle.checked ? "CLIPS" : "OFF";
@@ -1953,7 +2155,8 @@ function stopSession() {
   // ~6MB bounded ring. Detector keeps running if the camera is live —
   // only saving stops.
   if (window.CageCast && CageCast.isConnected()) {
-    CageCast.session(cameraLive() ? 'live' : 'idle', cameraLive() ? 'Not saving' : 'Session ended');
+    CageCast.session(cameraLive() ? 'live' : 'idle',
+      cameraLive() ? 'Not saving' : 'Session ended', state.mode);
   }
   if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
   refreshStatusText();
@@ -2291,20 +2494,31 @@ function downloadSession() {
         };
       } catch (e) { return null; }
     })(),
+    mode: state.mode,
     swings: state.swings.map(function (s) {
       var r = s.result || {};
       return {
-        id: s.id, time: s.time, sessionTimeSec: +s.sessionTimeSec.toFixed(2),
+        id: s.id, mode: "hitting", time: s.time, sessionTimeSec: +s.sessionTimeSec.toFixed(2),
         manual: !!s.manual, detector: s.detector || null,
         linkedIds: s.linkedIds || [],
         tracked: !!r.tracked,
         exitVeloMph: r.tracked ? +r.exitVeloMph.toFixed(1) : null,
+        radarMph: typeof s.radarMph === "number" ? s.radarMph : null,
+        radarBasis: s.radarBasis || null,
         launchAngleDeg: r.tracked && isFinite(r.launchAngleDeg) ? +r.launchAngleDeg.toFixed(1) : null,
+        projectedRangeFt: r.tracked
+          ? (projectedRangeFt(r.exitVeloMph, r.launchAngleDeg) || null) : null,
         fitRmsePx: r.tracked ? r.fitRmsePx : null,
         fitModel: r.tracked ? r.fitModel : null,
         direction: r.tracked ? r.direction : null,
         note: r.tracked ? r.note : r.reason,
         ballDiag: s.ballDiag || null
+      };
+    }),
+    pitches: state.pitches.map(function (p) {
+      return {
+        id: p.id, mode: "pitching", time: p.time,
+        mph: p.mph, basis: p.basis || null
       };
     })
   };
@@ -2318,32 +2532,53 @@ function downloadSession() {
 }
 
 
-/* Pocket Radar Smart Coach live reading (radar.js): measured mph attaches
-   to nearest swing within 5s, else held for next swing. Hitting mode:
-   readings are batted balls. */
+/* Pocket Radar Smart Coach live reading (radar.js), measured mph.
+   Hitting: attaches to nearest swing within 5s, else held for the next
+   swing. Pitching: the reading itself is the pitch — no bat crack
+   needed, a pitch entry is created on the spot. */
 var pendingRadar = null;
 document.addEventListener("cage-radar", function (ev) {
-  var mph = ev.detail.mph, at = ev.detail.at;
+  var mph = ev.detail.mph, at = ev.detail.at || Date.now();
+  var atLabel = new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+  if (state.mode === "pitching") {
+    // Guard a re-notified duplicate of the same pitch.
+    var last = state.pitches[state.pitches.length - 1];
+    if (last && last.mph === mph && at - last.atMs < 1500) return;
+    state.pitchCount++;
+    var entry = {
+      id: state.pitches.length + 1, liveN: state.pitchCount,
+      mode: "pitching", atMs: at, time: new Date(at).toISOString(),
+      mph: mph, basis: ev.detail.basis || "smartcoach"
+    };
+    state.pitches.push(entry);
+    state.lastSpeed.pitching = mph;
+    renderPitch(entry);
+    mSwings.textContent = state.pitchCount;
+    mEV.textContent = mph + " mph";
+    beep(880, 150);
+    refreshStatusText();
+    if (window.CageCast && CageCast.isConnected()) {
+      CageCast.swing({ n: state.pitchCount, mode: "pitching", exitVeloMph: mph,
+        launchAngleDeg: null, flight: null, at: atLabel });
+    }
+    return;
+  }
+  state.lastSpeed.hitting = mph;
   mEV.textContent = mph + " mph";
-  var best = null, bestDt = 5000;
-  state.swings.forEach(function (e) {
-    var dt = Math.abs(e.time - at);
-    if (dt < bestDt) { bestDt = dt; best = e; }
-  });
+  var best = findNearestEntry(state.swings, at, 5000);
   if (best) {
     best.radarMph = mph; best.radarBasis = ev.detail.basis;
-    var card = swingLogEl.querySelector('[data-swing-id="' + best.id + '"] .note');
-    if (card) card.textContent += " · Radar " + mph + " mph (measured)";
+    renderLog(); // card note now carries the measured radar speed
     if (window.CageCast && CageCast.isConnected()) {
-      CageCast.swing({ n: best.id, exitVeloMph: mph,
+      CageCast.swing({ n: best.liveN || best.id, mode: "hitting", exitVeloMph: mph,
         launchAngleDeg: best.result && isFinite(best.result.launchAngleDeg) ? best.result.launchAngleDeg : null,
-        flight: null, at: new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) });
+        flight: null, at: atLabel });
     }
   } else {
     pendingRadar = { mph: mph, basis: ev.detail.basis, at: at };
     if (window.CageCast && CageCast.isConnected()) {
-      CageCast.swing({ n: state.swingCount + 1, exitVeloMph: mph, launchAngleDeg: null,
-        flight: null, at: new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) });
+      CageCast.swing({ n: state.swingCount + 1, mode: "hitting", exitVeloMph: mph,
+        launchAngleDeg: null, flight: null, at: atLabel });
     }
   }
 });
@@ -2535,6 +2770,7 @@ if (cameraWrap) cameraWrap.addEventListener("click", function () {
 
 // Default: this device's camera (previous behavior).
 selectLocal();
+updateModeUI();
 refreshCameraUI();
 // Crack detect is on by default: arm the mic at boot, in parallel with
 // the camera, so a normal session never silently runs without it. First

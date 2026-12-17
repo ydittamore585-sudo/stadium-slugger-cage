@@ -144,8 +144,9 @@ var CageCast = (function () {
 
     isConnected: function () { return connected; },
 
-    session: function (state, label) {
-      return send({ type: 'session', state: state, label: label || '' });
+    session: function (state, label, mode) {
+      return send({ type: 'session', state: state, label: label || '',
+        mode: (mode === 'pitching' || mode === 'hitting') ? mode : null });
     },
 
     swing: function (s) {
@@ -154,6 +155,7 @@ var CageCast = (function () {
       return send({
         type: 'swing',
         n: s.n,
+        mode: (s.mode === 'pitching' || s.mode === 'hitting') ? s.mode : null,
         exitVeloMph: (typeof s.exitVeloMph === 'number') ? s.exitVeloMph : null,
         launchAngleDeg: (typeof s.launchAngleDeg === 'number') ? s.launchAngleDeg : null,
         verdict: (typeof s.verdict === 'string') ? s.verdict : null,
@@ -162,8 +164,9 @@ var CageCast = (function () {
       });
     },
 
-    reset: function () {
-      return send({ type: 'reset' });
+    reset: function (mode) {
+      return send({ type: 'reset',
+        mode: (mode === 'pitching' || mode === 'hitting') ? mode : null });
     }
   };
 })();

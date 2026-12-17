@@ -189,7 +189,24 @@
     stateEl.className = (s === 'live') ? 'live' : (s === 'paused' ? 'paused' : '');
   }
 
+  // Hitting / Pitching mode labels (2026-12-16). Defensive DOM queries
+  // so this works in both receiver layouts: LAST SWING/LAST PITCH,
+  // EXIT VELO/PITCH SPEED, Swing/Pitch count, LA hidden for pitches.
+  function setModeLabels(mode) {
+    if (mode !== 'pitching' && mode !== 'hitting') return;
+    var p = mode === 'pitching';
+    var h = document.querySelector('#last-swing h2');
+    if (h) h.textContent = p ? 'LAST PITCH' : 'LAST SWING';
+    var lbls = document.querySelectorAll('#swing-metrics .lbl');
+    if (lbls[0]) lbls[0].textContent = p ? 'PITCH SPEED' : 'EXIT VELO';
+    if (lbls[1] && lbls[1].parentNode)
+      lbls[1].parentNode.style.display = p ? 'none' : '';
+    var sn = el('swing-num');
+    if (sn && sn.firstChild) sn.firstChild.textContent = p ? 'Pitch ' : 'Swing ';
+  }
+
   function onSwing(msg) {
+    setModeLabels(msg.mode);
     var hasVerdict = !!msg.verdict;
     // Ball-tracker verdicts (HIT / SWING — NO CONTACT / TAKE) have no
     // calibrated mph/deg yet: show the verdict big instead of the metrics.
@@ -311,8 +328,8 @@
     if (!msg || typeof msg !== 'object') return;
     waiting.style.display = 'none';
     if (msg.type === 'swing') onSwing(msg);
-    else if (msg.type === 'session') setState(msg.state);
-    else if (msg.type === 'reset') onReset();
+    else if (msg.type === 'session') { setState(msg.state); setModeLabels(msg.mode); }
+    else if (msg.type === 'reset') { onReset(); setModeLabels(msg.mode); }
   }
 
   var context = cast.framework.CastReceiverContext.getInstance();
