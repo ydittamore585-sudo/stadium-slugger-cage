@@ -198,17 +198,17 @@
       <div id="session-stats">
         <div class="stat">
           <span class="val" id="sess-swings">0</span>
-          <div class="lbl">SWINGS</div>
+          <div class="lbl" id="sess-count-lbl">SWINGS</div>
         </div>
         <div class="stat">
           <span class="val" id="sess-avg">--</span><span class="unit">mph</span>
-          <div class="lbl">AVG EXIT VELO</div>
+          <div class="lbl" id="sess-avg-lbl">AVG EXIT VELO</div>
         </div>
         <div class="stat">
           <span class="val" id="sess-maxev">--</span><span class="unit">mph</span>
-          <div class="lbl">MAX EXIT VELO</div>
+          <div class="lbl" id="sess-max-lbl">MAX EXIT VELO</div>
         </div>
-        <div class="stat">
+        <div class="stat" id="sess-maxdist-stat">
           <span class="val" id="sess-maxdist">--</span><span class="unit">ft</span>
           <div class="lbl">MAX DISTANCE · PROJECTED</div>
         </div>
@@ -251,15 +251,15 @@
 </main>
 
 <div id="statsbar">
-  <div class="sb"><span class="sb-lbl">SWINGS</span><span class="sb-val" id="sb-swings">0</span></div>
-  <div class="sb"><span class="sb-lbl">AVG EXIT VELO</span><span class="sb-val" id="sb-avg">--<span class="unit">mph</span></span></div>
-  <div class="sb"><span class="sb-lbl">MAX EXIT VELO</span><span class="sb-val" id="sb-maxev">--<span class="unit">mph</span></span></div>
-  <div class="sb"><span class="sb-lbl">MAX DISTANCE · PROJECTED</span><span class="sb-val" id="sb-maxdist">--<span class="unit">ft</span></span></div>
+  <div class="sb"><span class="sb-lbl" id="sb-count-lbl">SWINGS</span><span class="sb-val" id="sb-swings">0</span></div>
+  <div class="sb"><span class="sb-lbl" id="sb-avg-lbl">AVG EXIT VELO</span><span class="sb-val" id="sb-avg">--<span class="unit">mph</span></span></div>
+  <div class="sb"><span class="sb-lbl" id="sb-max-lbl">MAX EXIT VELO</span><span class="sb-val" id="sb-maxev">--<span class="unit">mph</span></span></div>
+  <div class="sb" id="sb-maxdist-wrap"><span class="sb-lbl">MAX DISTANCE · PROJECTED</span><span class="sb-val" id="sb-maxdist">--<span class="unit">ft</span></span></div>
   <span id="sb-note"></span>
 </div>
 
 <footer>
-  <span id="build">cast build 20261216d</span>
+  <span id="build">cast build 20261216e</span>
   <button id="refresh" type="button">Refresh</button>
 </footer>
 
@@ -290,8 +290,10 @@
   // Hitting / Pitching mode labels (2026-12-16). Defensive DOM queries
   // so this works in both receiver layouts: LAST SWING/LAST PITCH,
   // EXIT VELO/PITCH SPEED, Swing/Pitch count, LA hidden for pitches.
+  var currentMode = 'hitting';
   function setModeLabels(mode) {
     if (mode !== 'pitching' && mode !== 'hitting') return;
+    currentMode = mode;
     var p = mode === 'pitching';
     var h = document.querySelector('#last-swing h2');
     if (h) h.textContent = p ? 'LAST PITCH' : 'LAST SWING';
@@ -299,8 +301,26 @@
     if (lbls[0]) lbls[0].textContent = p ? 'PITCH SPEED' : 'EXIT VELO';
     if (lbls[1] && lbls[1].parentNode)
       lbls[1].parentNode.style.display = p ? 'none' : '';
+    var dr = el('dist-row');
+    if (dr) dr.style.display = p ? 'none' : '';
     var sn = el('swing-num');
     if (sn && sn.firstChild) sn.firstChild.textContent = p ? 'Pitch ' : 'Swing ';
+    // Session card + stats bar: every count/speed label follows mode.
+    var set = function (id, txt) { var e = el(id); if (e) e.textContent = txt; };
+    set('sess-count-lbl', p ? 'PITCHES' : 'SWINGS');
+    set('sb-count-lbl', p ? 'PITCHES' : 'SWINGS');
+    set('sess-avg-lbl', p ? 'AVG PITCH SPEED' : 'AVG EXIT VELO');
+    set('sb-avg-lbl', p ? 'AVG PITCH SPEED' : 'AVG EXIT VELO');
+    set('sess-max-lbl', p ? 'MAX PITCH SPEED' : 'MAX EXIT VELO');
+    set('sb-max-lbl', p ? 'MAX PITCH SPEED' : 'MAX EXIT VELO');
+    var md = el('sess-maxdist-stat');
+    if (md) md.style.display = p ? 'none' : '';
+    var sbmd = el('sb-maxdist-wrap');
+    if (sbmd) sbmd.style.display = p ? 'none' : '';
+    var ti = el('traj-info');
+    if (ti && /^Waiting for (swing|pitch) data/.test(ti.textContent.trim()))
+      ti.textContent = p ? 'Waiting for pitch data...' : 'Waiting for swing data...';
+    renderAggregates();
   }
 
   /* ---- Session aggregates ----
@@ -313,10 +333,23 @@
      Max Distance is the largest physics-projected distance among swings
      carrying a valid flight payload, and it keeps the payload's estimate
      flag so the label can say so. */
-  var swingRecords = {};   // key -> { ev:number|null, dist:number|null, distEstimate:boolean }
+  // Records + counts kept per mode so switching Hitting/Pitching never
+  // mixes swings into the pitch count (or vice versa). Count comes from
+  // the sender (msg.count = that mode's true total); records only feed
+  // avg/max over pushes this page actually received.
+  var recordsByMode = { hitting: {}, pitching: {} };
+  var countByMode = { hitting: null, pitching: null };
   var pushSeq = 0;
-
+  function msgMode(msg) {
+    return (msg.mode === 'pitching' || msg.mode === 'hitting') ? msg.mode : currentMode;
+  }
+  function noteCount(msg) {
+    if (typeof msg.count === 'number' && isFinite(msg.count) && msg.count >= 0)
+      countByMode[msgMode(msg)] = msg.count;
+  }
   function recordSwing(msg) {
+    noteCount(msg);
+    var swingRecords = recordsByMode[msgMode(msg)];
     var key = (typeof msg.n === 'number' && isFinite(msg.n)) ? 'n' + msg.n : 'p' + (++pushSeq);
     var rec = swingRecords[key];
     if (!rec) { rec = swingRecords[key] = { ev: null, dist: null, distEstimate: false }; }
@@ -331,6 +364,7 @@
   }
 
   function renderAggregates() {
+    var swingRecords = recordsByMode[currentMode];
     var keys = Object.keys(swingRecords);
     var evSum = 0, evCount = 0, maxEv = null;
     var maxDist = null, maxDistEstimate = false;
@@ -346,17 +380,18 @@
     }
     var avgEv = evCount ? evSum / evCount : null;
 
-    el('sess-swings').textContent = keys.length;
+    var shownCount = (countByMode[currentMode] !== null) ? countByMode[currentMode] : keys.length;
+    el('sess-swings').textContent = shownCount;
     el('sess-avg').textContent = fmt(avgEv, 1);
     el('sess-maxev').textContent = fmt(maxEv, 1);
     el('sess-maxdist').textContent = (maxDist === null) ? '--' : Math.round(maxDist);
-    el('sess-note').style.display = (maxDist !== null && maxDistEstimate) ? '' : 'none';
+    el('sess-note').style.display = (currentMode !== 'pitching' && maxDist !== null && maxDistEstimate) ? '' : 'none';
 
-    el('sb-swings').textContent = keys.length;
+    el('sb-swings').textContent = shownCount;
     el('sb-avg').innerHTML = fmt(avgEv, 1) + '<span class="unit">mph</span>';
     el('sb-maxev').innerHTML = fmt(maxEv, 1) + '<span class="unit">mph</span>';
     el('sb-maxdist').innerHTML = ((maxDist === null) ? '--' : Math.round(maxDist)) + '<span class="unit">ft</span>';
-    el('sb-note').textContent = (maxDist !== null && maxDistEstimate)
+    el('sb-note').textContent = (currentMode !== 'pitching' && maxDist !== null && maxDistEstimate)
       ? 'Max distance is an uncalibrated estimate' : '';
   }
 
@@ -427,7 +462,8 @@
     swingAtEl.textContent = msg.at ? ' · ' + msg.at : '';
   }
 
-  function onReset() {
+  function onReset(mode) {
+    if (mode === 'pitching' || mode === 'hitting') currentMode = mode;
     evEl.textContent = '--';
     laEl.textContent = '--';
     distEl.textContent = '--';
@@ -437,7 +473,8 @@
     el('verdict-block').style.display = 'none';
     setState('idle');
     // Aggregates and pitch zones clear with everything else.
-    swingRecords = {};
+    recordsByMode[currentMode] = {};
+    countByMode[currentMode] = 0;
     pushSeq = 0;
     renderAggregates();
     zoneCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -451,7 +488,8 @@
     hideFlightLayers();
     el('landing').setAttribute('opacity', '0');
     el('dist-label').setAttribute('opacity', '0');
-    el('traj-info').textContent = 'Waiting for swing data...';
+    el('traj-info').textContent = currentMode === 'pitching'
+      ? 'Waiting for pitch data...' : 'Waiting for swing data...';
   }
 
   /* ---- Ball-flight streak ----
@@ -770,8 +808,8 @@
     waiting.style.display = 'none';
     recordPitch(msg); // any push may carry a pitch location; most don't
     if (msg.type === 'swing') onSwing(msg);
-    else if (msg.type === 'session') { setState(msg.state); setModeLabels(msg.mode); }
-    else if (msg.type === 'reset') { onReset(); setModeLabels(msg.mode); }
+    else if (msg.type === 'session') { setState(msg.state); noteCount(msg); setModeLabels(msg.mode); }
+    else if (msg.type === 'reset') { onReset(msg.mode); setModeLabels(msg.mode); }
   }
 
   var context = cast.framework.CastReceiverContext.getInstance();

@@ -350,14 +350,14 @@ function pushModeToTv() {
     CageCast.reset(mode);
   } else {
     CageCast.swing({
-      n: modeCount(mode), mode: mode, exitVeloMph: speed,
+      n: modeCount(mode), count: modeCount(mode), mode: mode, exitVeloMph: speed,
       launchAngleDeg: mode === "hitting" ? state.lastLA : null,
       flight: null,
       at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
     });
   }
   CageCast.session(cameraLive() ? 'live' : 'idle',
-    mode === "pitching" ? 'Pitching' : 'Hitting', mode);
+    mode === "pitching" ? 'Pitching' : 'Hitting', mode, modeCount(mode));
 }
 function updateModeUI() {
   var labels = modeLabels(state.mode);
@@ -1333,7 +1333,7 @@ function logSwing(manual, ps) {
   // when the ball flight is measured.)
   if (window.CageCast && CageCast.isConnected()) {
     CageCast.swing({
-      n: state.swingCount, mode: "hitting",
+      n: state.swingCount, count: state.swingCount, mode: "hitting",
       at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
     });
   }
@@ -1411,7 +1411,7 @@ function logSwing(manual, ps) {
     if (window.CageCast && CageCast.isConnected() && result.tracked &&
         state.mode === "hitting") {
       CageCast.swing({
-        n: state.swingCount, mode: "hitting",
+        n: state.swingCount, count: state.swingCount, mode: "hitting",
         exitVeloMph: result.exitVeloMph,
         launchAngleDeg: result.launchAngleDeg,
         // TV ball-in-play: flight plan from this swing's tracked EV+LA
@@ -2216,7 +2216,7 @@ function stopSession() {
   // only saving stops.
   if (window.CageCast && CageCast.isConnected()) {
     CageCast.session(cameraLive() ? 'live' : 'idle',
-      cameraLive() ? 'Not saving' : 'Session ended', state.mode);
+      cameraLive() ? 'Not saving' : 'Session ended', state.mode, modeCount(state.mode));
   }
   if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
   refreshStatusText();
@@ -2618,7 +2618,7 @@ document.addEventListener("cage-radar", function (ev) {
     beep(880, 150);
     refreshStatusText();
     if (window.CageCast && CageCast.isConnected()) {
-      CageCast.swing({ n: state.pitchCount, mode: "pitching", exitVeloMph: mph,
+      CageCast.swing({ n: state.pitchCount, count: state.pitchCount, mode: "pitching", exitVeloMph: mph,
         launchAngleDeg: null, flight: null, at: atLabel });
     }
     return;
@@ -2630,7 +2630,7 @@ document.addEventListener("cage-radar", function (ev) {
     best.radarMph = mph; best.radarBasis = ev.detail.basis;
     renderLog(); // card note now carries the measured radar speed
     if (window.CageCast && CageCast.isConnected()) {
-      CageCast.swing({ n: best.liveN || best.id, mode: "hitting", exitVeloMph: mph,
+      CageCast.swing({ n: best.liveN || best.id, count: state.swingCount, mode: "hitting", exitVeloMph: mph,
         launchAngleDeg: best.result && isFinite(best.result.launchAngleDeg) ? best.result.launchAngleDeg : null,
         // Radar-measured EV + camera LA/spray (when tracked) flies on TV;
         // radar alone (no LA) stays metrics-only.
@@ -2642,7 +2642,7 @@ document.addEventListener("cage-radar", function (ev) {
   } else {
     pendingRadar = { mph: mph, basis: ev.detail.basis, at: at };
     if (window.CageCast && CageCast.isConnected()) {
-      CageCast.swing({ n: state.swingCount + 1, mode: "hitting", exitVeloMph: mph,
+      CageCast.swing({ n: state.swingCount + 1, count: state.swingCount, mode: "hitting", exitVeloMph: mph,
         launchAngleDeg: null, flight: null, at: atLabel });
     }
   }

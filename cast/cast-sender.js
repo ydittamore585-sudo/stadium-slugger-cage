@@ -144,8 +144,9 @@ var CageCast = (function () {
 
     isConnected: function () { return connected; },
 
-    session: function (state, label, mode) {
+    session: function (state, label, mode, count) {
       return send({ type: 'session', state: state, label: label || '',
+        count: (typeof count === 'number') ? count : null,
         mode: (mode === 'pitching' || mode === 'hitting') ? mode : null });
     },
 
@@ -162,6 +163,7 @@ var CageCast = (function () {
       return send({
         type: 'swing',
         n: s.n,
+        count: (typeof s.count === 'number') ? s.count : null,
         mode: (s.mode === 'pitching' || s.mode === 'hitting') ? s.mode : null,
         exitVeloMph: (typeof s.exitVeloMph === 'number') ? s.exitVeloMph : null,
         launchAngleDeg: (typeof s.launchAngleDeg === 'number') ? s.launchAngleDeg : null,

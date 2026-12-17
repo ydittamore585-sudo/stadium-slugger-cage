@@ -180,7 +180,7 @@ check(balanced, 'field SVG tags balance');
 check(inlineJs.includes("if (msg.flight && msg.mode !== 'pitching') onFlight(msg)"),
   'flight only animates with payload, never pitching');
 check(html.includes('projected'), 'landing labeled projected');
-check(html.includes('cast build 20261216d'), 'footer build tag bumped to 20261216d');
+check(html.includes('cast build 20261216e'), 'footer build tag bumped to 20261216e');
 check(html.includes('Waiting for swing data...'), 'waiting state text intact');
 
 console.log(`\n${pass} passed, ${fail} failed`);

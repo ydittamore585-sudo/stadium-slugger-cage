@@ -67,7 +67,7 @@ check("Start/Stop on main screen", idx("btn-start") < adv && idx("btn-stop") < a
  "profile-details"].forEach(function (id) {
   check(id + " hidden in More tools (not deleted)", idx(id) > more);
 });
-check("build bumped", /session\.js\?v=20261216d/.test(HTML));
+check("build bumped", /session\.js\?v=20261216e/.test(HTML));
 check("pitch entry created by radar in pitching",
   /state\.mode === "pitching"[\s\S]{0,600}state\.pitches\.push\(entry\)/.test(SRC));
 check("clear is per-mode",
@@ -75,6 +75,18 @@ check("clear is per-mode",
 check("mode persisted", /localStorage\.setItem\(MODE_KEY, mode\)/.test(SRC));
 check("TV pushes carry mode", (SRC.match(/mode: "pitching"/g) || []).length >= 2 &&
   (SRC.match(/mode: "hitting"/g) || []).length >= 3);
+
+// TV receiver mode labels (2026-12-16 bug: TV showed "10 swings" pitching)
+var RCV = readFileSync(new URL("../cast/receiver.html", import.meta.url), "utf8");
+var SND = readFileSync(new URL("../cast/cast-sender.js", import.meta.url), "utf8");
+["sess-count-lbl","sb-count-lbl","sess-avg-lbl","sb-avg-lbl","sess-max-lbl","sb-max-lbl"].forEach(function(id){
+  check("receiver label id "+id, RCV.includes("id=\""+id+"\"") && RCV.includes("set(\""+id+"\"") || RCV.includes("set('"+id+"'"));
+});
+check("receiver PITCHES label", /PITCHES/.test(RCV) && /AVG PITCH SPEED/.test(RCV) && /MAX PITCH SPEED/.test(RCV));
+check("receiver per-mode records/counts", /recordsByMode/.test(RCV) && /countByMode/.test(RCV));
+check("sender passes count", /count: \(typeof s\.count/.test(SND));
+check("session pushes carry count", (SRC.match(/count: (state\.(swing|pitch)Count|modeCount)/g)||[]).length >= 6);
+check("receiver build bumped", /cast build 20261216e/.test(RCV));
 
 console.log(failures ? failures + " FAILURES" : "ALL PASS");
 process.exit(failures ? 1 : 0);
