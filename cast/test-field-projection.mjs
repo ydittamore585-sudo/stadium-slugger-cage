@@ -180,8 +180,21 @@ check(balanced, 'field SVG tags balance');
 check(inlineJs.includes("if (msg.flight && msg.mode !== 'pitching') onFlight(msg)"),
   'flight only animates with payload, never pitching');
 check(html.includes('projected'), 'landing labeled projected');
-check(html.includes('cast build 20261216f'), 'footer build tag bumped to 20261216f');
+check(html.includes('cast build 20261216g'), 'footer build tag bumped to 20261216g');
 check(html.includes('Waiting for swing data...'), 'waiting state text intact');
+
+// --- 9. Stadium atmosphere (build 20261216g) ------------------------------
+check(html.includes('crowd-tier') && html.includes('@keyframes crowdCheer'),
+  'crowd tiers + cheer animation present');
+check(html.includes('id="board-main"') && html.includes('id="board-sub"'),
+  'scoreboard dynamic text present');
+check(inlineJs.includes('function updateBoard(msg)') && inlineJs.includes('updateBoard(msg);'),
+  'scoreboard wired to swing pushes');
+check(inlineJs.includes("document.body.classList.add('cheer')"),
+  'big-hit crowd cheer wired');
+check(html.includes('STADIUM') && html.includes('SLUGGER') && html.includes('lamp-glow'),
+  'generic signage + glowing light towers present');
+check(!/busch|cardinals|mlb/i.test(html), 'no copyrighted team/league references');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
