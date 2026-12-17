@@ -67,7 +67,7 @@ check("Start/Stop on main screen", idx("btn-start") < adv && idx("btn-stop") < a
  "profile-details"].forEach(function (id) {
   check(id + " hidden in More tools (not deleted)", idx(id) > more);
 });
-check("build bumped", /session\.js\?v=20261216c/.test(HTML));
+check("build bumped", /session\.js\?v=20261216d/.test(HTML));
 check("pitch entry created by radar in pitching",
   /state\.mode === "pitching"[\s\S]{0,600}state\.pitches\.push\(entry\)/.test(SRC));
 check("clear is per-mode",

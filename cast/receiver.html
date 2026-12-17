@@ -10,13 +10,44 @@
   session status, swing count, and last-swing exit velo / launch angle in
   big type readable from across the garage.
 
+  Layout: the ballpark field card owns the RIGHT side of the screen; the
+  left column stacks the data panels — LAST SWING, SESSION aggregates,
+  PITCH ZONES — and a session stats bar runs full-width along the bottom.
+  Stadium Slugger's own dark/amber identity throughout.
+  The field is ORIGINAL vector art drawn in code (drawField below: night
+  sky, stands, light towers, grass, dirt, foul lines, bases, mound, wall)
+  by the same projector that places the ball, so flight and field always
+  agree. No photograph ships with this page (the Dec 11 composite photo
+  was dropped Dec 16 2026 — generic drawn field only).
+  Ground positions are a 1:1 function of the physics meters, the wall is
+  scenery at the receiver's own 320 ft convention, and the ball's
+  vertical lift is display scaling of the real zM. A flight only ever
+  renders from a flight payload the sender computed from a real EV+LA
+  pair — never from EV alone, never in Pitching mode, and the landing is
+  always labeled projected, never a measured spot.
+
   Message protocol on urn:x-cast:com.stadiumslugger.cage (JSON):
     sender -> receiver
       {type:'session', state:'live'|'idle'|'paused', label?:string}
       {type:'swing', n:number, exitVeloMph:number|null, launchAngleDeg:number|null, at:string,
-                 verdict?:'HIT'|'SWING — NO CONTACT'|'TAKE', pitchSpeedPxF?:number|null}
+                 verdict?:'HIT'|'SWING — NO CONTACT'|'TAKE', pitchSpeedPxF?:number|null,
+                 pitchZone?:number,
+                 flight?:{ pathM:[{xM,yM,zM}...], landingM:{xM,yM}, distanceFt:number,
+                           durationMs:number, summary?:string, wallLabel?:string,
+                           overFence?:boolean, isEstimate?:boolean } | null}
       Ball-tracker verdicts carry verdict + pitchSpeedPxF (no calibrated
       mph/deg yet); the dashboard shows the verdict big instead of metrics.
+      A swing's flight payload is present only when the sender computed a
+      projected landing from a real EV+LA pair (buildTvFlight in
+      session/session.js, no-drag projectile). When present,
+      the field card streaks the ball plate → landing and settles on the
+      spot; when absent, no trajectory or landing is shown — this page
+      never projects a flight of its own.
+      pitchZone (1-9, catcher's view) is an OPTIONAL pitch-location field:
+      the PITCH ZONES panel counts a reading only when a push actually
+      carries one. No current sender emits it, so the panel sits in its
+      "No pitches tracked this session" state until one does — it never
+      renders an empty grid of fabricated zeros.
       {type:'reset'}
     receiver -> sender
       {type:'ready'}
@@ -37,7 +68,7 @@
   }
   header {
     display:flex; align-items:center; justify-content:space-between;
-    padding:2.5vh 4vw; border-bottom:1px solid #1c2330;
+    padding:2vh 4vw; border-bottom:1px solid #1c2330;
   }
   header h1 { font-size:4.5vh; letter-spacing:.08em; font-weight:800; }
   header h1 .slugger { color:var(--accent); }
@@ -48,34 +79,65 @@
   #state.live { background:#12351f; color:var(--good); }
   #state.paused { background:#3a2b10; color:var(--accent); }
   main {
-    flex:1; display:grid; grid-template-columns:1.2fr 1fr 1fr;
-    gap:3vw; padding:3vh 4vw; min-height:0;
+    flex:1; display:grid; grid-template-columns:minmax(330px,35%) 1fr;
+    gap:2.5vw; padding:2.2vh 3vw; min-height:0;
   }
+  #left-col { display:flex; flex-direction:column; gap:2vh; min-height:0; }
   .card {
     background:#10161f; border:1px solid #1c2330; border-radius:2vh;
-    padding:3vh 3vw; display:flex; flex-direction:column; justify-content:center;
+    padding:1.8vh 1.6vw; display:flex; flex-direction:column; justify-content:center;
+    min-height:0;
   }
-  .card h2 { font-size:2.6vh; color:var(--dim); letter-spacing:.12em; margin-bottom:2vh; font-weight:700; }
-  #last-swing .big { display:flex; gap:4vw; align-items:baseline; }
-  .metric .val { font-size:11vh; font-weight:800; line-height:1; }
-  .metric .unit { font-size:3.4vh; color:var(--dim); margin-left:.6vw; font-weight:600; }
-  .metric .lbl { font-size:2.4vh; color:var(--dim); letter-spacing:.1em; margin-top:1vh; }
-  #swing-num { font-size:3vh; color:var(--dim); margin-top:2.5vh; }
-  #swing-num b { color:var(--fg); font-size:4vh; }
-  .verdict { font-size:8vh; font-weight:800; line-height:1.1; letter-spacing:.04em; }
+  #left-col .card { flex:0 1 auto; overflow:hidden; }
+  .card h2 { font-size:2.2vh; color:var(--dim); letter-spacing:.12em; margin-bottom:1.2vh; font-weight:700; }
+  .card h2 .h2-accent { color:var(--accent); }
+  /* LAST SWING */
+  #last-swing .big { display:flex; gap:2.2vw; align-items:baseline; }
+  .metric .val { font-size:8.5vh; font-weight:800; line-height:1; }
+  .metric .unit { font-size:2.8vh; color:var(--dim); margin-left:.5vw; font-weight:600; }
+  .metric .lbl { font-size:2.1vh; color:var(--dim); letter-spacing:.1em; margin-top:.8vh; }
+  #dist-row { display:flex; align-items:baseline; gap:1vw; margin-top:1.1vh; }
+  #dist-row .val { font-size:5vh; }
+  #dist-row .lbl { margin-top:0; }
+  #swing-num { font-size:2.6vh; color:var(--dim); margin-top:1.1vh; }
+  #swing-num b { color:var(--fg); font-size:3.4vh; }
+  .verdict { font-size:7vh; font-weight:800; line-height:1.1; letter-spacing:.04em; }
   .verdict.good { color:var(--good); }
   .verdict.miss { color:var(--accent); }
   .verdict.take { color:var(--dim); }
-  #verdict-sub { font-size:2.6vh; color:var(--dim); margin-top:1.5vh; }
-  #recent { font-size:2.8vh; }
-  #recent ol { list-style:none; }
-  #recent li {
-    display:flex; justify-content:space-between; gap:2vw;
-    padding:1.4vh 0; border-bottom:1px solid #1c2330;
+  #verdict-sub { font-size:2.4vh; color:var(--dim); margin-top:1.5vh; }
+  /* SESSION aggregates */
+  #session-stats { display:grid; grid-template-columns:1fr 1fr; gap:1.2vh 2vw; }
+  .stat .val { font-size:4.8vh; font-weight:800; line-height:1; }
+  .stat .unit { font-size:2.4vh; color:var(--dim); margin-left:.4vw; font-weight:600; }
+  .stat .lbl { font-size:2vh; color:var(--dim); letter-spacing:.1em; margin-top:.6vh; }
+  #sess-note { font-size:2vh; color:var(--accent); margin-top:1.2vh; display:none; }
+  /* PITCH ZONES */
+  #zone-empty { font-size:2.3vh; color:var(--dim); padding:.5vh 0; }
+  #zone-grid {
+    display:grid; grid-template-columns:repeat(3,1fr); gap:.7vh;
+    width:min(100%,19vh); margin:0 auto;
   }
-  #recent li .n { color:var(--dim); width:4em; }
-  #recent li .m { font-weight:700; }
-  #recent li .t { color:var(--dim); font-size:2.2vh; }
+  #zone-grid .cell {
+    aspect-ratio:1/1; background:#16202e; border:1px solid #232f42; border-radius:.8vh;
+    display:flex; align-items:center; justify-content:center;
+    font-size:3.4vh; font-weight:800; color:var(--fg);
+  }
+  #zone-grid .cell.zero { color:#3c4657; font-weight:600; }
+  #zone-note { font-size:2vh; color:var(--dim); text-align:center; margin-top:1.4vh; }
+  /* Field card (right) */
+  #field-card { justify-content:flex-start; overflow:hidden; }
+  #field-card svg { flex:1; min-height:0; width:100%; height:100%; display:block; }
+  /* Bottom stats bar */
+  #statsbar {
+    display:flex; align-items:baseline; gap:3.5vw; flex-wrap:nowrap;
+    padding:1.2vh 4vw; border-top:1px solid #1c2330; background:#0d1219;
+  }
+  #statsbar .sb { display:flex; align-items:baseline; gap:.8vw; white-space:nowrap; }
+  #statsbar .sb-lbl { font-size:2vh; color:var(--dim); letter-spacing:.1em; font-weight:700; }
+  #statsbar .sb-val { font-size:3.6vh; font-weight:800; }
+  #statsbar .sb-val .unit { font-size:2.2vh; color:var(--dim); font-weight:600; margin-left:.3vw; }
+  #sb-note { font-size:2vh; color:var(--accent); margin-left:auto; }
   #waiting {
     position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
     flex-direction:column; gap:2vh; background:var(--bg);
@@ -105,53 +167,82 @@
 </header>
 
 <main>
-  <div class="card" id="last-swing">
-    <h2>LAST SWING</h2>
-    <div class="big" id="swing-metrics">
-      <div class="metric">
-        <span class="val" id="ev">--</span><span class="unit">mph</span>
-        <div class="lbl">EXIT VELO</div>
+  <div id="left-col">
+    <div class="card" id="last-swing">
+      <h2>LAST SWING</h2>
+      <div id="swing-metrics">
+        <div class="big">
+          <div class="metric">
+            <span class="val" id="ev">--</span><span class="unit">mph</span>
+            <div class="lbl">EXIT VELO</div>
+          </div>
+          <div class="metric">
+            <span class="val" id="la">--</span><span class="unit">deg</span>
+            <div class="lbl">LAUNCH</div>
+          </div>
+        </div>
+        <div class="metric" id="dist-row">
+          <div class="lbl">DISTANCE · PROJECTED</div>
+          <span><span class="val" id="dist">--</span><span class="unit">ft</span></span>
+        </div>
       </div>
-      <div class="metric">
-        <span class="val" id="la">--</span><span class="unit">deg</span>
-        <div class="lbl">LAUNCH</div>
+      <div id="verdict-block" style="display:none">
+        <div id="verdict-line" class="verdict">–</div>
+        <div id="verdict-sub"></div>
+      </div>
+      <div id="swing-num">Swing <b id="swing-n">–</b> <span id="swing-at"></span></div>
+    </div>
+
+    <div class="card" id="session-card">
+      <h2>SESSION</h2>
+      <div id="session-stats">
+        <div class="stat">
+          <span class="val" id="sess-swings">0</span>
+          <div class="lbl">SWINGS</div>
+        </div>
+        <div class="stat">
+          <span class="val" id="sess-avg">--</span><span class="unit">mph</span>
+          <div class="lbl">AVG EXIT VELO</div>
+        </div>
+        <div class="stat">
+          <span class="val" id="sess-maxev">--</span><span class="unit">mph</span>
+          <div class="lbl">MAX EXIT VELO</div>
+        </div>
+        <div class="stat">
+          <span class="val" id="sess-maxdist">--</span><span class="unit">ft</span>
+          <div class="lbl">MAX DISTANCE · PROJECTED</div>
+        </div>
+      </div>
+      <div id="sess-note">Max distance is an uncalibrated estimate</div>
+    </div>
+
+    <div class="card" id="zone-card">
+      <h2>PITCH <span class="h2-accent">ZONES</span></h2>
+      <div id="zone-empty">No pitches tracked this session</div>
+      <div id="zone-wrap" style="display:none">
+        <div id="zone-grid"></div>
+        <div id="zone-note">Pitch locations · catcher's view · <span id="zone-total">0</span> tracked</div>
       </div>
     </div>
-    <div id="verdict-block" style="display:none">
-      <div id="verdict-line" class="verdict">–</div>
-      <div id="verdict-sub"></div>
-    </div>
-    <div id="swing-num">Swing <b id="swing-n">–</b> <span id="swing-at"></span></div>
   </div>
-  <div class="card" id="recent">
-    <h2>SESSION</h2>
-    <ol id="recent-list"></ol>
-  </div>
+
   <div class="card" id="field-card">
     <h2>BALL FLIGHT</h2>
-    <svg id="field" viewBox="0 0 400 400" style="width:100%;height:auto;">
-      <!-- Outfield grass -->
-      <path d="M 200 380 A 180 180 0 0 1 20 200 L 200 200 Z" fill="#1a3a1a" opacity="0.3"/>
-      <path d="M 200 380 A 180 180 0 0 0 380 200 L 200 200 Z" fill="#1a3a1a" opacity="0.3"/>
-      <!-- Infield dirt -->
-      <path d="M 200 340 L 140 280 L 200 220 L 260 280 Z" fill="#4a3728" opacity="0.5"/>
-      <!-- Bases -->
-      <rect x="196" y="376" width="8" height="8" fill="#fff" transform="rotate(45 200 380)"/>
-      <rect x="136" y="276" width="8" height="8" fill="#fff" transform="rotate(45 140 280)"/>
-      <rect x="196" y="216" width="8" height="8" fill="#fff" transform="rotate(45 200 220)"/>
-      <rect x="256" y="276" width="8" height="8" fill="#fff" transform="rotate(45 260 280)"/>
-      <!-- Pitcher's mound -->
-      <ellipse cx="200" cy="300" rx="12" ry="8" fill="#4a3728" opacity="0.5"/>
-      <!-- Home plate -->
-      <polygon points="200,380 194,374 194,368 206,368 206,374" fill="#fff"/>
-      <!-- Fence arc (320 ft) -->
-      <path d="M 60 140 A 220 220 0 0 1 340 140" fill="none" stroke="#5a6372" stroke-width="2" stroke-dasharray="8,4"/>
-      <text x="200" y="130" text-anchor="middle" fill="#5a6372" font-size="12">320 FT</text>
-      <!-- Trajectory path (drawn by JS) -->
-      <path id="traj" fill="none" stroke="#ffb020" stroke-width="3" opacity="0"/>
+    <!-- Original drawn field (drawField in the script fills #field-bg
+         using the same projector as the ball flight). No photo. -->
+    <svg id="field" viewBox="0 0 560 400" preserveAspectRatio="xMidYMid meet">
+      <g id="field-bg"></g>
+      <!-- Settled landing dots from earlier swings (drawn by JS) -->
+      <g id="spray"></g>
+      <!-- Flight streak: revealed path + comet trail + ball (drawn by JS) -->
+      <polyline id="trail-line" fill="none" stroke="#ffd75e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0"/>
+      <g id="comet"></g>
+      <circle id="pulse1" r="8" fill="none" stroke="#ffb020" stroke-width="3" opacity="0"/>
+      <circle id="pulse2" r="8" fill="none" stroke="#ffb020" stroke-width="2" opacity="0"/>
+      <circle id="ball" r="7" fill="#ffffff" stroke="#b45309" stroke-width="1.5" opacity="0"/>
       <!-- Landing marker (drawn by JS) -->
-      <circle id="landing" r="8" fill="#ff4444" opacity="0"/>
-      <text id="dist-label" x="200" y="50" text-anchor="middle" fill="#ffb020" font-size="20" font-weight="bold" opacity="0">-- ft</text>
+      <circle id="landing" r="8" fill="#ff4444" stroke="#ffffff" stroke-width="1.5" opacity="0"/>
+      <text id="dist-label" x="280" y="50" text-anchor="middle" fill="#ffb020" font-size="20" font-weight="bold" opacity="0">-- ft</text>
     </svg>
     <div id="traj-info" style="margin-top:1vh;font-size:2.2vh;color:var(--dim);text-align:center;">
       Waiting for swing data...
@@ -159,8 +250,16 @@
   </div>
 </main>
 
+<div id="statsbar">
+  <div class="sb"><span class="sb-lbl">SWINGS</span><span class="sb-val" id="sb-swings">0</span></div>
+  <div class="sb"><span class="sb-lbl">AVG EXIT VELO</span><span class="sb-val" id="sb-avg">--<span class="unit">mph</span></span></div>
+  <div class="sb"><span class="sb-lbl">MAX EXIT VELO</span><span class="sb-val" id="sb-maxev">--<span class="unit">mph</span></span></div>
+  <div class="sb"><span class="sb-lbl">MAX DISTANCE · PROJECTED</span><span class="sb-val" id="sb-maxdist">--<span class="unit">ft</span></span></div>
+  <span id="sb-note"></span>
+</div>
+
 <footer>
-  <span id="build">cast build 20260921a</span>
+  <span id="build">cast build 20261216d</span>
   <button id="refresh" type="button">Refresh</button>
 </footer>
 
@@ -168,12 +267,11 @@
 (function () {
   'use strict';
   var NAMESPACE = 'urn:x-cast:com.stadiumslugger.cage';
-  var MAX_RECENT = 6;
 
   var el = function (id) { return document.getElementById(id); };
-  var stateEl = el('state'), evEl = el('ev'), laEl = el('la'),
+  var stateEl = el('state'), evEl = el('ev'), laEl = el('la'), distEl = el('dist'),
       swingNEl = el('swing-n'), swingAtEl = el('swing-at'),
-      recentList = el('recent-list'), waiting = el('waiting');
+      waiting = el('waiting');
 
   document.getElementById('refresh').onclick = function () {
     location.replace(location.pathname + '?fresh=' + Date.now());
@@ -205,6 +303,100 @@
     if (sn && sn.firstChild) sn.firstChild.textContent = p ? 'Pitch ' : 'Swing ';
   }
 
+  /* ---- Session aggregates ----
+     Computed receiver-side from the swing pushes this page actually
+     receives — nothing is estimated or filled in. One record per swing:
+     the session pushes each swing twice (a count-only push at detection,
+     then a metrics push once the ball is tracked), so records are keyed
+     by swing number and a field is only overwritten by a push that
+     actually carries it. Avg EV is the mean over swings carrying an EV;
+     Max Distance is the largest physics-projected distance among swings
+     carrying a valid flight payload, and it keeps the payload's estimate
+     flag so the label can say so. */
+  var swingRecords = {};   // key -> { ev:number|null, dist:number|null, distEstimate:boolean }
+  var pushSeq = 0;
+
+  function recordSwing(msg) {
+    var key = (typeof msg.n === 'number' && isFinite(msg.n)) ? 'n' + msg.n : 'p' + (++pushSeq);
+    var rec = swingRecords[key];
+    if (!rec) { rec = swingRecords[key] = { ev: null, dist: null, distEstimate: false }; }
+    if (typeof msg.exitVeloMph === 'number' && isFinite(msg.exitVeloMph)) {
+      rec.ev = msg.exitVeloMph;
+    }
+    if (msg.flight && validFlight(msg.flight)) {
+      rec.dist = msg.flight.distanceFt;
+      rec.distEstimate = !!msg.flight.isEstimate;
+    }
+    renderAggregates();
+  }
+
+  function renderAggregates() {
+    var keys = Object.keys(swingRecords);
+    var evSum = 0, evCount = 0, maxEv = null;
+    var maxDist = null, maxDistEstimate = false;
+    for (var i = 0; i < keys.length; i++) {
+      var rec = swingRecords[keys[i]];
+      if (rec.ev !== null) {
+        evSum += rec.ev; evCount++;
+        if (maxEv === null || rec.ev > maxEv) maxEv = rec.ev;
+      }
+      if (rec.dist !== null && (maxDist === null || rec.dist > maxDist)) {
+        maxDist = rec.dist; maxDistEstimate = rec.distEstimate;
+      }
+    }
+    var avgEv = evCount ? evSum / evCount : null;
+
+    el('sess-swings').textContent = keys.length;
+    el('sess-avg').textContent = fmt(avgEv, 1);
+    el('sess-maxev').textContent = fmt(maxEv, 1);
+    el('sess-maxdist').textContent = (maxDist === null) ? '--' : Math.round(maxDist);
+    el('sess-note').style.display = (maxDist !== null && maxDistEstimate) ? '' : 'none';
+
+    el('sb-swings').textContent = keys.length;
+    el('sb-avg').innerHTML = fmt(avgEv, 1) + '<span class="unit">mph</span>';
+    el('sb-maxev').innerHTML = fmt(maxEv, 1) + '<span class="unit">mph</span>';
+    el('sb-maxdist').innerHTML = ((maxDist === null) ? '--' : Math.round(maxDist)) + '<span class="unit">ft</span>';
+    el('sb-note').textContent = (maxDist !== null && maxDistEstimate)
+      ? 'Max distance is an uncalibrated estimate' : '';
+  }
+
+  /* ---- Pitch zones ----
+     Data-driven only: a zone counts when a received push actually
+     carries a pitch location (pitchZone 1-9, catcher's view, or
+     pitch.zone). No sender emits one today, so the panel stays in its
+     empty state — a slim note, never a grid of invented zeros. */
+  var zoneCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  var zoneTotal = 0;
+
+  function recordPitch(msg) {
+    var z = null;
+    if (typeof msg.pitchZone === 'number') z = msg.pitchZone;
+    else if (msg.pitch && typeof msg.pitch === 'object' && typeof msg.pitch.zone === 'number') z = msg.pitch.zone;
+    if (z === null || !isFinite(z) || z < 1 || z > 9 || Math.floor(z) !== z) return;
+    zoneCounts[z - 1]++;
+    zoneTotal++;
+    renderZone();
+  }
+
+  function renderZone() {
+    if (zoneTotal === 0) {
+      el('zone-empty').style.display = '';
+      el('zone-wrap').style.display = 'none';
+      return;
+    }
+    el('zone-empty').style.display = 'none';
+    el('zone-wrap').style.display = '';
+    var grid = el('zone-grid');
+    grid.innerHTML = '';
+    for (var i = 0; i < 9; i++) {
+      var cell = document.createElement('div');
+      cell.className = 'cell' + (zoneCounts[i] === 0 ? ' zero' : '');
+      cell.textContent = zoneCounts[i];
+      grid.appendChild(cell);
+    }
+    el('zone-total').textContent = zoneTotal;
+  }
+
   function onSwing(msg) {
     setModeLabels(msg.mode);
     var hasVerdict = !!msg.verdict;
@@ -221,105 +413,354 @@
     } else {
       evEl.textContent = fmt(msg.exitVeloMph, 1);
       laEl.textContent = fmt(msg.launchAngleDeg, 0);
-      // Draw the trajectory if we have both velo and angle
-      if (typeof msg.exitVeloMph === 'number' && typeof msg.launchAngleDeg === 'number') {
-        drawTrajectory(msg.exitVeloMph, msg.launchAngleDeg);
-      }
+      // Distance joins the metrics only when this swing carried a physics
+      // flight payload — otherwise it stays '--', never carried over.
+      distEl.textContent = (msg.flight && validFlight(msg.flight))
+        ? Math.round(msg.flight.distanceFt) : '--';
     }
+    // Ball-flight streak: only when the sender supplied a flight plan
+    // from a real EV+LA pair, and never in Pitching mode. EV alone never
+    // fabricate a spot on the field; landing is labeled projected.
+    if (msg.flight && msg.mode !== 'pitching') onFlight(msg);
+    recordSwing(msg);
     swingNEl.textContent = (typeof msg.n === 'number') ? msg.n : '–';
     swingAtEl.textContent = msg.at ? ' · ' + msg.at : '';
-    var li = document.createElement('li');
-    var mTxt;
-    if (hasVerdict) {
-      mTxt = msg.verdict + ((typeof msg.pitchSpeedPxF === 'number') ? ' · ' + msg.pitchSpeedPxF.toFixed(1) + ' px/f' : '');
-    } else {
-      var evTxt = fmt(msg.exitVeloMph, 1), laTxt = fmt(msg.launchAngleDeg, 0);
-      mTxt = (evTxt === '--' ? '-- mph' : evTxt + ' mph') + ' · ' +
-        (laTxt === '--' ? '--°' : laTxt + '°');
-    }
-    var mSpan = document.createElement('span');
-    mSpan.className = 'm';
-    mSpan.textContent = mTxt;
-    var nSpan = document.createElement('span');
-    nSpan.className = 'n';
-    nSpan.textContent = '#' + (msg.n || '–');
-    var tSpan = document.createElement('span');
-    tSpan.className = 't';
-    tSpan.textContent = msg.at || '';
-    li.appendChild(nSpan); li.appendChild(mSpan); li.appendChild(tSpan);
-    recentList.insertBefore(li, recentList.firstChild);
-    while (recentList.children.length > MAX_RECENT) {
-      recentList.removeChild(recentList.lastChild);
-    }
   }
 
   function onReset() {
     evEl.textContent = '--';
     laEl.textContent = '--';
+    distEl.textContent = '--';
     swingNEl.textContent = '–';
     swingAtEl.textContent = '';
     el('swing-metrics').style.display = '';
     el('verdict-block').style.display = 'none';
-    recentList.innerHTML = '';
     setState('idle');
-    // Clear the field
-    el('traj').setAttribute('opacity', '0');
+    // Aggregates and pitch zones clear with everything else.
+    swingRecords = {};
+    pushSeq = 0;
+    renderAggregates();
+    zoneCounts = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    zoneTotal = 0;
+    renderZone();
+    // Clear the field, the spray, and the flight bookkeeping
+    cancelFlight();
+    animatedKeys = {};
+    sprayLandings = [];
+    el('spray').innerHTML = '';
+    hideFlightLayers();
     el('landing').setAttribute('opacity', '0');
     el('dist-label').setAttribute('opacity', '0');
     el('traj-info').textContent = 'Waiting for swing data...';
   }
 
-  // Projectile physics: given exit velo (mph) and launch angle (deg),
-  // calculate the range and draw the trajectory on the field diagram.
-  // Uses simple projectile motion (no air resistance) — good enough for
-  // a visual estimate. Real balls fly ~10-15% shorter due to drag.
-  function drawTrajectory(exitVeloMph, launchAngleDeg) {
-    var g = 32.2; // ft/s^2
-    var vFps = exitVeloMph * 5280 / 3600; // mph to ft/s
-    var theta = launchAngleDeg * Math.PI / 180;
-    
-    // Range = v^2 * sin(2θ) / g
-    var rangeFt = (vFps * vFps * Math.sin(2 * theta)) / g;
-    
-    // SVG: home plate at (200, 380), field extends up
-    // Scale: 180px = 180ft (1px per ft for simplicity, capped at fence)
-    var maxDisplay = 220; // px (to the fence arc)
-    var scale = maxDisplay / 320; // 320ft fence = 220px
-    
-    var startX = 200, startY = 380;
-    var endDist = Math.min(rangeFt, 340); // cap at 340ft for display
-    var endX = 200; // straightaway center (we don't have spray angle yet)
-    var endY = startY - (endDist * scale);
-    
-    // Draw a parabolic arc
-    var midX = (startX + endX) / 2;
-    var peakHeight = (endDist * scale) * 0.3 * Math.sin(theta); // visual apex
-    var midY = Math.min(startY, endY) - peakHeight;
-    
-    var path = 'M ' + startX + ' ' + startY +
-               ' Q ' + midX + ' ' + midY +
-               ' ' + endX + ' ' + endY;
-    
-    var traj = el('traj');
-    traj.setAttribute('d', path);
-    traj.setAttribute('opacity', '1');
-    
+  /* ---- Ball-flight streak ----
+     Driven entirely by the swing message's flight payload: path +
+     projected landing computed by buildTvFlight (session/session.js)
+     from a real EV+LA pair. This page never computes a
+     trajectory of its own: no payload, no streak, no landing spot. */
+
+  /* Perspective field projection — original drawn field (drawField
+     below), view from behind home plate looking out to center field.
+     Maps physics meters (xM = toward outfield, yM = lateral
+     (+right field), zM = height) pinhole-style:
+       t = xM / (xM + C)          depth compression toward the horizon
+       y = plateY - t * (plateY - horizonY)
+       S = s0 * cLat / (xM + cLat) px per meter at that depth
+       x = cx + yM * S
+     Ground positions are a 1:1 function of the physics — a landing at
+     (xM, yM) always projects to the same spot, a shot past the wall
+     lands in the stands band above it, never off the card. Ball lift is
+     display scaling of real zM, capped inside the frame. The fence is
+     the receiver's 320 ft convention. Field art is drawn with this same
+     projector, so ball and field can never disagree. Code between the
+     @testable markers is exercised by cast/test-field-projection.mjs. */
+  // @testable-projection-start
+  var PERSP = { cx: 278.4, horizonY: -726.5, plateY: 288.6, c: 415, cLat: 60, s0: 6.82, liftK: 1.15 };
+  function perspScale(xM) { return (PERSP.s0 * PERSP.cLat) / (xM + PERSP.cLat); }
+  function fieldPhysicsPointToSvg(p) {
+    var t = Math.min(0.97, Math.max(0, p.xM / (p.xM + PERSP.c)));
+    return {
+      x: PERSP.cx + p.yM * perspScale(p.xM),
+      y: PERSP.plateY - t * (PERSP.plateY - PERSP.horizonY)
+    };
+  }
+  // Display-only clamp so an over-the-wall shot still lands on the card;
+  // the distance label always carries the true number.
+  function clampToField(pt) {
+    return {
+      x: Math.max(10, Math.min(550, pt.x)),
+      y: Math.max(10, Math.min(390, pt.y))
+    };
+  }
+  // Ball "height" rides above its ground position: the lift is the real
+  // altitude zM scaled by the perspective scale at the ball's depth, so
+  // a deep fly ball shrinks and lifts less, exactly like the ground track
+  // it follows. Radius shrinks with depth the same way.
+  function ballPose(f, pathSvg, pos) {
+    var i0 = Math.floor(pos);
+    var frac = pos - i0;
+    var a = pathSvg[Math.min(i0, pathSvg.length - 1)];
+    var b = pathSvg[Math.min(i0 + 1, pathSvg.length - 1)];
+    var pA = f.pathM[Math.min(i0, f.pathM.length - 1)];
+    var pB = f.pathM[Math.min(i0 + 1, f.pathM.length - 1)];
+    var zA = pA.zM || 0;
+    var zB = pB.zM || 0;
+    var z = zA + (zB - zA) * frac;
+    var xM = pA.xM + (pB.xM - pA.xM) * frac;
+    var groundY = a.y + (b.y - a.y) * frac;
+    var s = perspScale(Math.max(0, xM));
+    return {
+      x: a.x + (b.x - a.x) * frac,
+      y: groundY,
+      lift: Math.max(0, Math.min(z * s * PERSP.liftK, groundY - 10)),
+      r: Math.max(3, Math.min(7, 7 * s / PERSP.s0)),
+      index: i0
+    };
+  }
+  // @testable-projection-end
+
+  /* Original drawn ballpark (no photo, no copied art): night sky,
+     stands, light towers, mowed grass, dirt, foul lines, bases, mound,
+     320 ft wall — every field shape placed by fieldPhysicsPointToSvg so
+     the ball flight always lands on the drawn field. */
+  function drawField() {
+    var P = function (xM, yM) { return fieldPhysicsPointToSvg({ xM: xM, yM: yM }); };
+    var pt = function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); };
+    var arc = function (rM, a0, a1, step) {
+      var pts = [];
+      for (var a = a0; a <= a1; a += step) {
+        var r = a * Math.PI / 180;
+        pts.push(pt(P(rM * Math.cos(r), rM * Math.sin(r))));
+      }
+      return pts;
+    };
+    var WALL_M = 320 / 3.28084; // 97.5 m
+    var plate = P(0, 0), mound = P(18.44, 0);
+    var b1 = P(19.4, 19.4), b2 = P(38.8, 0), b3 = P(19.4, -19.4);
+    var lfPole = P(WALL_M * Math.SQRT1_2, -WALL_M * Math.SQRT1_2);
+    var rfPole = P(WALL_M * Math.SQRT1_2, WALL_M * Math.SQRT1_2);
+    var grass = [pt(plate)].concat(arc(WALL_M, -45, 45, 3)).join(' ');
+    var track = arc(WALL_M, -45, 45, 3).concat(arc(WALL_M - 4, -45, 45, 3).reverse()).join(' ');
+    var stripes = '';
+    for (var a = -45; a < 45; a += 9) {
+      if (((a + 45) / 9) % 2) continue;
+      stripes += '<polygon points="' + [pt(plate)].concat(arc(WALL_M, a, a + 9, 3)).join(' ') +
+        '" fill="#ffffff" opacity="0.05"/>';
+    }
+    var diamond = [pt(plate), pt(b1), pt(b2), pt(b3)].join(' ');
+    var inner = [pt(P(7, 0)), pt(P(19.4, 12.4)), pt(P(31.8, 0)), pt(P(19.4, -12.4))].join(' ');
+    var towers = '';
+    [40, 150, 280, 410, 520].forEach(function (x) {
+      towers += '<line x1="' + x + '" y1="86" x2="' + x + '" y2="34" stroke="#3a4658" stroke-width="3"/>' +
+        '<circle cx="' + x + '" cy="28" r="16" fill="#fff7d6" opacity="0.18"/>' +
+        '<circle cx="' + x + '" cy="28" r="6" fill="#fffbe8"/>';
+    });
+    var base = function (p) {
+      return '<rect x="' + (p.x - 4) + '" y="' + (p.y - 3) + '" width="8" height="6" rx="1" fill="#ffffff"/>';
+    };
+    el('field-bg').innerHTML =
+      '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#060b18"/><stop offset="1" stop-color="#12233d"/></linearGradient>' +
+      '<linearGradient id="grassG" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#1d6b34"/><stop offset="1" stop-color="#2e9e4f"/></linearGradient></defs>' +
+      '<rect x="0" y="0" width="560" height="400" fill="url(#sky)"/>' + towers +
+      '<rect x="0" y="52" width="560" height="46" fill="#0e1626"/>' +
+      '<rect x="0" y="52" width="560" height="5" fill="#ffb020" opacity="0.55"/>' +
+      '<rect x="0" y="98" width="560" height="302" fill="#175c2c"/>' +
+      '<polygon points="' + grass + '" fill="url(#grassG)"/>' + stripes +
+      '<polygon points="' + track + '" fill="#8a5a33"/>' +
+      '<polyline points="' + arc(WALL_M, -45, 45, 3).join(' ') +
+      '" fill="none" stroke="#0d3d1e" stroke-width="7"/>' +
+      '<text x="280" y="' + (P(WALL_M, 0).y - 8) + '" text-anchor="middle" fill="#ffd75e" ' +
+      'font-size="13" font-weight="bold">320</text>' +
+      '<polygon points="' + diamond + '" fill="#9c6a3d"/>' +
+      '<polygon points="' + inner + '" fill="#2e9e4f"/>' +
+      '<ellipse cx="' + mound.x + '" cy="' + mound.y + '" rx="26" ry="9" fill="#9c6a3d"/>' +
+      '<ellipse cx="' + plate.x + '" cy="' + (plate.y + 4) + '" rx="34" ry="11" fill="#9c6a3d"/>' +
+      '<line x1="' + plate.x + '" y1="' + plate.y + '" x2="' + lfPole.x + '" y2="' + lfPole.y +
+      '" stroke="#ffffff" stroke-width="2.5"/>' +
+      '<line x1="' + plate.x + '" y1="' + plate.y + '" x2="' + rfPole.x + '" y2="' + rfPole.y +
+      '" stroke="#ffffff" stroke-width="2.5"/>' +
+      '<line x1="' + lfPole.x + '" y1="' + lfPole.y + '" x2="' + lfPole.x + '" y2="' + (lfPole.y - 34) +
+      '" stroke="#ffd75e" stroke-width="3"/>' +
+      '<line x1="' + rfPole.x + '" y1="' + rfPole.y + '" x2="' + rfPole.x + '" y2="' + (rfPole.y - 34) +
+      '" stroke="#ffd75e" stroke-width="3"/>' +
+      base(b1) + base(b2) + base(b3) +
+      '<rect x="' + (mound.x - 7) + '" y="' + (mound.y - 2) + '" width="14" height="4" fill="#ffffff"/>' +
+      '<polygon points="' + (plate.x - 7) + ',' + plate.y + ' ' + (plate.x + 7) + ',' + plate.y +
+      ' ' + (plate.x + 7) + ',' + (plate.y + 6) + ' ' + plate.x + ',' + (plate.y + 11) +
+      ' ' + (plate.x - 7) + ',' + (plate.y + 6) + '" fill="#ffffff"/>';
+  }
+  drawField();
+
+  var FLIGHT_MIN_MS = 800, FLIGHT_MAX_MS = 2000;
+  var PULSE_MS = 650, MAX_SPRAY_DOTS = 10, COMET_N = 12;
+  var flightRaf = null;      // active animation frame handle
+  var animatedKeys = {};     // swing keys already streaked (trigger-once)
+  var sprayLandings = [];    // settled landing svg points, newest first
+
+  function validFlight(f) {
+    if (!f || typeof f !== 'object') return false;
+    if (!Array.isArray(f.pathM) || f.pathM.length < 2) return false;
+    if (!f.landingM || !isFinite(f.landingM.xM) || !isFinite(f.landingM.yM)) return false;
+    if (!isFinite(f.distanceFt)) return false;
+    for (var i = 0; i < f.pathM.length; i++) {
+      var p = f.pathM[i];
+      if (!p || !isFinite(p.xM) || !isFinite(p.yM)) return false;
+    }
+    return true;
+  }
+
+  function flightKey(msg, f) {
+    return 'n' + msg.n + '@' + f.landingM.xM.toFixed(1) + ',' + f.landingM.yM.toFixed(1);
+  }
+
+  function cancelFlight() {
+    if (flightRaf !== null) { cancelAnimationFrame(flightRaf); flightRaf = null; }
+  }
+
+  function hideFlightLayers() {
+    el('trail-line').setAttribute('opacity', '0');
+    el('ball').setAttribute('opacity', '0');
+    el('pulse1').setAttribute('opacity', '0');
+    el('pulse2').setAttribute('opacity', '0');
+    el('comet').innerHTML = '';
+  }
+
+  function onFlight(msg) {
+    var f = msg.flight;
+    if (!validFlight(f)) return;
+    var key = flightKey(msg, f);
+    if (animatedKeys[key]) return; // exactly once per hit — re-sends don't replay
+    animatedKeys[key] = true;
+    startFlight(f);
+  }
+
+  function startFlight(f) {
+    cancelFlight(); // a new hit interrupts; animations never queue up
+    var pathSvg = f.pathM.map(function (p) { return clampToField(fieldPhysicsPointToSvg(p)); });
+    var landingSvg = clampToField(fieldPhysicsPointToSvg(f.landingM));
+    var durationMs = (typeof f.durationMs === 'number' && isFinite(f.durationMs))
+      ? Math.max(FLIGHT_MIN_MS, Math.min(FLIGHT_MAX_MS, f.durationMs))
+      : FLIGHT_MIN_MS;
+
+    // Comet trail: a fixed pool of fading circles trailing the ball.
+    var comet = el('comet');
+    comet.innerHTML = '';
+    var cometDots = [];
+    for (var i = 0; i < COMET_N; i++) {
+      var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('fill', '#ffd75e');
+      c.setAttribute('opacity', '0');
+      comet.appendChild(c);
+      cometDots.push(c);
+    }
+
+    // The previous settle marker clears while the new ball is in the air.
+    el('landing').setAttribute('opacity', '0');
+    el('dist-label').setAttribute('opacity', '0');
+    el('pulse1').setAttribute('opacity', '0');
+    el('pulse2').setAttribute('opacity', '0');
+
+    var startTs = null;
+    function frame(now) {
+      if (startTs === null) startTs = now;
+      var elapsed = now - startTs;
+      if (elapsed < durationMs) {
+        drawFlightFrame(f, pathSvg, elapsed / durationMs, cometDots);
+        flightRaf = requestAnimationFrame(frame);
+      } else if (elapsed < durationMs + PULSE_MS) {
+        drawPulse(f, pathSvg, landingSvg, (elapsed - durationMs) / PULSE_MS, cometDots);
+        flightRaf = requestAnimationFrame(frame);
+      } else {
+        flightRaf = null;
+        settleFlight(f, landingSvg);
+      }
+    }
+    flightRaf = requestAnimationFrame(frame);
+  }
+
+  function drawFlightFrame(f, pathSvg, progress, cometDots) {
+    var pos = progress * (pathSvg.length - 1);
+    var pose = ballPose(f, pathSvg, pos);
+
+    var pts = [];
+    for (var i = 0; i <= pose.index && i < pathSvg.length; i++) {
+      pts.push(pathSvg[i].x.toFixed(1) + ',' + pathSvg[i].y.toFixed(1));
+    }
+    pts.push(pose.x.toFixed(1) + ',' + (pose.y - pose.lift).toFixed(1));
+    var trail = el('trail-line');
+    trail.setAttribute('points', pts.join(' '));
+    trail.setAttribute('opacity', '0.9');
+
+    for (var k = 0; k < cometDots.length; k++) {
+      var back = Math.max(0, pose.index - (k + 1) * 2);
+      var bp = ballPose(f, pathSvg, back);
+      var dot = cometDots[k];
+      dot.setAttribute('cx', bp.x);
+      dot.setAttribute('cy', bp.y - bp.lift);
+      dot.setAttribute('r', Math.max(1.2, pose.r * (1 - k * 0.07)));
+      dot.setAttribute('opacity', (0.55 * (1 - k / cometDots.length)).toFixed(2));
+    }
+
+    var ball = el('ball');
+    ball.setAttribute('cx', pose.x);
+    ball.setAttribute('cy', pose.y - pose.lift);
+    ball.setAttribute('r', pose.r);
+    ball.setAttribute('opacity', '1');
+  }
+
+  function drawPulse(f, pathSvg, landingSvg, t, cometDots) {
+    // Ball rests on the spot while two rings expand and fade.
+    drawFlightFrame(f, pathSvg, 1, cometDots);
+    var rings = [el('pulse1'), el('pulse2')];
+    for (var i = 0; i < rings.length; i++) {
+      var lt = Math.max(0, Math.min(1, t * 1.35 - i * 0.35));
+      rings[i].setAttribute('cx', landingSvg.x);
+      rings[i].setAttribute('cy', landingSvg.y);
+      rings[i].setAttribute('r', 6 + 24 * lt);
+      rings[i].setAttribute('opacity', lt <= 0 ? '0' : (0.9 * (1 - lt)).toFixed(2));
+    }
+  }
+
+  function settleFlight(f, landingSvg) {
+    hideFlightLayers();
+
     var landing = el('landing');
-    landing.setAttribute('cx', endX);
-    landing.setAttribute('cy', endY);
+    landing.setAttribute('cx', landingSvg.x);
+    landing.setAttribute('cy', landingSvg.y);
     landing.setAttribute('opacity', '1');
-    
+
     var label = el('dist-label');
-    label.textContent = Math.round(rangeFt) + ' ft';
-    label.setAttribute('x', endX);
-    label.setAttribute('y', Math.max(30, endY - 15));
+    label.textContent = Math.round(f.distanceFt) + ' ft projected';
+    label.setAttribute('x', landingSvg.x);
+    label.setAttribute('y', Math.max(30, landingSvg.y - 16));
     label.setAttribute('opacity', '1');
-    
+
+    // The landing joins the spray: last several spots stay as fading dots.
+    sprayLandings.unshift({ x: landingSvg.x, y: landingSvg.y });
+    if (sprayLandings.length > MAX_SPRAY_DOTS) sprayLandings.length = MAX_SPRAY_DOTS;
+    var spray = el('spray');
+    spray.innerHTML = '';
+    for (var i = sprayLandings.length - 1; i >= 0; i--) {
+      var dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('cx', sprayLandings[i].x);
+      dot.setAttribute('cy', sprayLandings[i].y);
+      dot.setAttribute('r', '4');
+      dot.setAttribute('fill', '#ffb020');
+      dot.setAttribute('opacity', Math.max(0.2, 0.95 - i * 0.08).toFixed(2));
+      spray.appendChild(dot);
+    }
+
+    // Settle text follows the honesty contract: classification + landing
+    // zone + wall clearance from the physics feedback — never an outcome.
+    var parts = [Math.round(f.distanceFt) + ' ft projected'];
+    if (f.summary) parts.push(f.summary);
+    if (f.wallLabel) parts.push(f.wallLabel);
+    if (f.isEstimate) parts.push('uncalibrated estimate');
     var info = el('traj-info');
-    var result = rangeFt >= 320 ? 'HOME RUN distance!' :
-                 rangeFt >= 250 ? 'Deep outfield' :
-                 rangeFt >= 150 ? 'Outfield' : 'Infield';
-    info.textContent = Math.round(rangeFt) + ' ft projected · ' + result;
+    info.textContent = parts.join(' · ');
     info.style.color = 'var(--fg)';
   }
 
@@ -327,6 +768,7 @@
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     waiting.style.display = 'none';
+    recordPitch(msg); // any push may carry a pitch location; most don't
     if (msg.type === 'swing') onSwing(msg);
     else if (msg.type === 'session') { setState(msg.state); setModeLabels(msg.mode); }
     else if (msg.type === 'reset') { onReset(); setModeLabels(msg.mode); }

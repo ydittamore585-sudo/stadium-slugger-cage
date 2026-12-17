@@ -55,8 +55,32 @@ just tiny JSON messages, so it works fine on the cage Wi-Fi.
   foreground during the cage session. (The receiver sets
   `disableIdleTimeout` so the TV side stays up.)
 
+## The field view (ball in play)
+
+The BALL FLIGHT card is original vector art drawn in code
+(`drawField` in `receiver.html`): night sky, stands, light towers,
+mowed grass, dirt, foul lines, bases, mound, and the 320 ft wall —
+every shape placed by the same projector that places the ball, so
+flight and field always agree. No photograph ships (the Dec 11
+composite photo was dropped Dec 16, 2026; generic drawn field only).
+
+On a hitting swing with a real EV+LA pair (camera-tracked, or
+radar-measured EV with camera LA/spray), `buildTvFlight` in
+`session/session.js` sends a no-drag projectile flight plan and the
+TV animates the ball plate -> projected landing with trail, pulse,
+spray dots, and a "NN ft projected" label. The landing is always
+projected, never a measured spot. EV alone (radar only, no LA) and
+Pitching mode show metrics/label only — no arc, no landing spot.
+
+`test-field-projection.mjs` (`node cast/test-field-projection.mjs`)
+executes the page's actual projection block and asserts field
+geometry (plate/mound/bases/CF wall), syntax-checks the inline
+script, verifies element ids, and re-checks the honesty rules.
+`session/test-tv-flight.mjs` covers the flight-plan builder.
+
 ## Files
 
 - `receiver.html` — TV dashboard (build tag in the footer)
 - `cast-sender.js` — sender module (`CageCast.init/send/session/swing/reset`)
+- `test-field-projection.mjs` — projection + honesty checks (see above)
 - `README.md` — this file

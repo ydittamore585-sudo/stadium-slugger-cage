@@ -48,7 +48,7 @@ vm.runInContext(
    "VPERP_NOISE_PXPS", "CONTACT_LAG_S", "MPH_PER_MPS"].map(extractVar)
   .concat(["applyH", "invert3", "solveN", "activeHomography",
    "activeHeightScale", "imageToWorld", "worldToImage", "ballisticFit",
-   "projectedRangeFt", "analyzeSwing"].map(extractFn))
+   "simulateCarryM", "projectedRangeFt", "analyzeSwing"].map(extractFn))
   .concat(["var CageCalibration = {};"]).join("\n"), sb);
 var run = (c) => vm.runInContext(c, sb);
 

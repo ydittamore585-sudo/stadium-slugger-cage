@@ -995,15 +995,76 @@ var VPERP_NOISE_PXPS = 45;    // 1.5 px/frame @ 30 fps: below this, LA is noise
 var CONTACT_LAG_S = 1 / 30;   // first trail point lags contact by ~1 frame;
                               // vz is gravity-corrected back to contact time
 
-// Projected carry from fitted EV+LA, no-drag projectile range. This is
-// an ESTIMATE for display (same formula the TV receiver draws with),
-// never a measured landing spot. Null without a real LA.
+// Drag projectile from contact height: quadratic drag Cd=0.25, no spin
+// lift (spin unknown — backspin would carry further). ESTIMATE for
+// display, never a measured landing spot. Null without a real LA.
+// 95 mph/28deg -> ~352 ft; 78/25 -> ~249 ft (no-drag would claim 506/318).
+function simulateCarryM(exitVeloMph, launchAngleDeg) {
+  if (!isFinite(exitVeloMph) || !isFinite(launchAngleDeg) ||
+      launchAngleDeg <= 0 || launchAngleDeg > 60) return null;
+  var v = exitVeloMph / MPH_PER_MPS, th = launchAngleDeg * Math.PI / 180;
+  var vh = v * Math.cos(th), vz = v * Math.sin(th);
+  var s = 0, z = CONTACT_HEIGHT_M, t = 0, dt = 0.005;
+  var k = 1.2 * 0.25 * 0.0043 / (2 * 0.145); // rho*Cd*A/(2m), per meter
+  var pts = [{ s: 0, z: z }];
+  while (z > 0 && t < 10) {
+    var sp = Math.sqrt(vh * vh + vz * vz);
+    vh -= k * sp * vh * dt;
+    vz -= (9.81 + k * sp * vz) * dt;
+    s += vh * dt; z += vz * dt; t += dt;
+    pts.push({ s: s, z: Math.max(0, z) });
+  }
+  return { rangeM: s, tFlight: t, pts: pts };
+}
 function projectedRangeFt(exitVeloMph, launchAngleDeg) {
-  if (!isFinite(exitVeloMph) || !isFinite(launchAngleDeg)) return null;
-  var vFps = exitVeloMph * 5280 / 3600;
-  var theta = launchAngleDeg * Math.PI / 180;
-  var rangeFt = (vFps * vFps * Math.sin(2 * theta)) / 32.2;
+  var sim = simulateCarryM(exitVeloMph, launchAngleDeg);
+  if (!sim) return null;
+  var rangeFt = sim.rangeM * 3.28084;
   return isFinite(rangeFt) && rangeFt > 0 ? rangeFt : null;
+}
+
+/* TV ball-in-play flight plan (2026-12-16, Yancy approved shipping the
+   composite). Built ONLY from a real EV + real LA pair (camera-tracked,
+   or radar-measured EV with camera LA) — never from EV alone, never in
+   Pitching mode. Drag projectile (above); landing is PROJECTED, never a
+   measured landing spot, and isEstimate says so.
+   sprayDeg: 0 = center, + = pull (left), - = oppo (right) — the
+   receiver's field convention is yM + = right field, hence the sign flip.
+   Returns the receiver payload {pathM, landingM, distanceFt, durationMs,
+   summary, wallLabel, overFence, isEstimate} or null. */
+var TV_FENCE_FT = 320; // receiver's wall convention
+function buildTvFlight(exitVeloMph, launchAngleDeg, sprayDeg) {
+  if (!isFinite(exitVeloMph) || exitVeloMph < 25 || exitVeloMph > 130) return null;
+  var spray = isFinite(sprayDeg) ? sprayDeg : 0;
+  if (Math.abs(spray) > 60) return null; // foul beyond the poles: no field spot
+  var sim = simulateCarryM(exitVeloMph, launchAngleDeg);
+  if (!sim) return null;
+  var distanceFt = sim.rangeM * 3.28084;
+  if (!isFinite(distanceFt) || distanceFt < 20) return null;
+  var sp = spray * Math.PI / 180;
+  var pathM = [], N = 40;
+  for (var i = 0; i <= N; i++) {
+    var p = sim.pts[Math.min(sim.pts.length - 1,
+      Math.round(i / N * (sim.pts.length - 1)))];
+    pathM.push({
+      xM: +(p.s * Math.cos(sp)).toFixed(2),
+      yM: +(-p.s * Math.sin(sp)).toFixed(2),
+      zM: +p.z.toFixed(2)
+    });
+  }
+  var overFence = distanceFt > TV_FENCE_FT && Math.abs(spray) <= 45;
+  return {
+    pathM: pathM,
+    landingM: pathM[N],
+    distanceFt: +distanceFt.toFixed(1),
+    durationMs: Math.round(sim.tFlight * 1000),
+    summary: (spray > 15 ? "pull (left)" : spray < -15 ? "oppo (right)" : "center") +
+      " \u00b7 projected (estimate)",
+    wallLabel: overFence ? "past the " + TV_FENCE_FT + " ft wall (projected)"
+      : "short of the " + TV_FENCE_FT + " ft wall (projected)",
+    overFence: overFence,
+    isEstimate: true
+  };
 }
 
 function analyzeSwing(trail, diag) {
@@ -1353,12 +1414,11 @@ function logSwing(manual, ps) {
         n: state.swingCount, mode: "hitting",
         exitVeloMph: result.exitVeloMph,
         launchAngleDeg: result.launchAngleDeg,
-        // TV ball-flight plan, when the analyzer has one. analyzeSwing
-        // computes no physics landing today, so this is normally absent
-        // and the TV shows metrics only — it never fabricates a landing
-        // spot. A producer that runs the flagship physics attaches
-        // result.flight (buildTvFlightPlan output) and the TV streaks it.
-        flight: result.flight || null,
+        // TV ball-in-play: flight plan from this swing's tracked EV+LA
+        // (+spray). Null without a real LA — TV then shows metrics only,
+        // never a fabricated landing spot. Landing is projected.
+        flight: buildTvFlight(result.exitVeloMph, result.launchAngleDeg,
+          result.sprayDeg),
         at: new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})
       });
     }
@@ -2572,7 +2632,12 @@ document.addEventListener("cage-radar", function (ev) {
     if (window.CageCast && CageCast.isConnected()) {
       CageCast.swing({ n: best.liveN || best.id, mode: "hitting", exitVeloMph: mph,
         launchAngleDeg: best.result && isFinite(best.result.launchAngleDeg) ? best.result.launchAngleDeg : null,
-        flight: null, at: atLabel });
+        // Radar-measured EV + camera LA/spray (when tracked) flies on TV;
+        // radar alone (no LA) stays metrics-only.
+        flight: best.result && best.result.tracked
+          ? buildTvFlight(mph, best.result.launchAngleDeg, best.result.sprayDeg)
+          : null,
+        at: atLabel });
     }
   } else {
     pendingRadar = { mph: mph, basis: ev.detail.basis, at: at };

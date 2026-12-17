@@ -152,6 +152,13 @@ var CageCast = (function () {
     swing: function (s) {
       // s.verdict / s.pitchSpeedPxF are optional: used by the ball-tracker
       // test page, which has no calibrated mph/deg yet.
+      // s.flight is the TV ball-flight plan, passed through untouched:
+      // { pathM:[{xM,yM,zM}...], landingM:{xM,yM}, distanceFt, durationMs,
+      //   summary?, wallLabel?, overFence?, isEstimate? }
+      // Produced by buildTvFlight in session/session.js from a real
+      // EV+LA pair (no-drag projectile, landing labeled projected).
+      // Neither this sender nor the receiver computes a trajectory — when
+      // no flight is supplied, the TV shows metrics only, no landing spot.
       return send({
         type: 'swing',
         n: s.n,
@@ -160,6 +167,7 @@ var CageCast = (function () {
         launchAngleDeg: (typeof s.launchAngleDeg === 'number') ? s.launchAngleDeg : null,
         verdict: (typeof s.verdict === 'string') ? s.verdict : null,
         pitchSpeedPxF: (typeof s.pitchSpeedPxF === 'number') ? s.pitchSpeedPxF : null,
+        flight: (s.flight && typeof s.flight === 'object') ? s.flight : null,
         at: s.at || ''
       });
     },
