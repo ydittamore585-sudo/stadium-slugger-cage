@@ -497,6 +497,61 @@
     return isBatch ? results : results[0];
   }
 
+
+  // ------------------------------------------------- Muse receipt import
+  // Muse cannot write to this phone's localStorage. It sends a link like
+  //   .../fresh-cleaning/#import-expense=<base64url JSON>
+  // Opening it here asks first, then logs the expense on-device.
+  // Payload: {v:1,id,title,amount,expenseDate,category,notes}
+  // Receipt photo itself is not in the link (too large for a URL).
+  function importExpenseFromHash() {
+    try {
+      var m = String(window.location.hash || "").match(/#import-expense=([A-Za-z0-9_-]+)/);
+      if (!m) return;
+      var b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var payload = JSON.parse(decodeURIComponent(escape(window.atob(b64))));
+      var cats = ["supplies", "mileage", "equipment", "other"];
+      var amount = Number(payload.amount);
+      var date = new Date(payload.expenseDate);
+      if (!payload.title || !isFinite(amount) || amount <= 0 || isNaN(date.getTime())) {
+        window.alert("BookedUp: that receipt link was not valid, nothing was added.");
+        return;
+      }
+      var category = cats.indexOf(payload.category) >= 0 ? payload.category : "other";
+      var marker = payload.id ? "[muse-receipt:" + String(payload.id).slice(0, 64) + "]" : "";
+      var existing = getExpensesByUserId(currentUserId());
+      var dup = existing.some(function (e) {
+        return (marker && String(e.notes || "").indexOf(marker) >= 0) ||
+          (String(e.title).toLowerCase() === String(payload.title).toLowerCase() &&
+           Number(e.amount) === amount &&
+           new Date(e.expenseDate).toDateString() === date.toDateString());
+      });
+      var label = payload.title + " - $" + amount.toFixed(2) + " on " + date.toLocaleDateString() + " (" + category + ")";
+      var ask = dup
+        ? "BookedUp: this looks already logged:\n" + label + "\n\nAdd it again anyway?"
+        : "BookedUp: add this expense?\n" + label;
+      if (!window.confirm(ask)) return;
+      createExpense({
+        userId: currentUserId(),
+        category: category,
+        title: String(payload.title).slice(0, 120),
+        amount: amount.toFixed(2),
+        miles: null,
+        ratePerMile: null,
+        expenseDate: date,
+        notes: [payload.notes ? String(payload.notes).slice(0, 500) : "", marker].filter(Boolean).join(" "),
+        receiptUrl: null,
+      });
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+      window.alert("BookedUp: expense added - " + label);
+    } catch (e) {
+      try { window.alert("BookedUp: could not import that receipt link, nothing was added."); } catch (_) {}
+    }
+  }
+
   // ------------------------------------------------------------ fetch
   var originalFetch =
     typeof window.fetch === "function"
@@ -535,6 +590,7 @@
   // desktop server auto-provisions it on the first request.
   try {
     ensureUser(loadData());
+    importExpenseFromHash();
   } catch (e) {
     /* storage unavailable (private mode): app still renders, saves fail loudly */
   }
