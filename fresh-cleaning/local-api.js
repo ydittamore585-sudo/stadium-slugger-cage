@@ -552,6 +552,214 @@
     }
   }
 
+  // ------------------------------------------- Muse job/client import
+  // Same tap-to-import pattern as receipts:
+  //   #import-job=<base64url JSON>    {v:1,id,clientName,appointmentDate,
+  //     amount,durationHours,status,paymentStatus,notes,address,phone}
+  //   #import-client=<base64url JSON> {v:1,id,name,address,phone,email,
+  //     defaultRate,notes}
+  // Reads cannot return data to Muse by themselves (no server), so:
+  //   #export=<base64url JSON> {v:1,type:"schedule"|"income"|"clients",
+  //     days,query}
+  // opens a panel with a plain-text summary and Copy/Share buttons; the
+  // user pastes it back into the chat. Nothing is sent anywhere.
+  function decodeHashPayload(name) {
+    var m = String(window.location.hash || "").match(new RegExp("#" + name + "=([A-Za-z0-9_-]+)"));
+    if (!m) return null;
+    var b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    return JSON.parse(decodeURIComponent(escape(window.atob(b64))));
+  }
+  function stripHash() {
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }
+  function findClientByName(name) {
+    var wanted = String(name || "").trim().toLowerCase();
+    return getClientsByUserId(currentUserId()).find(function (c) {
+      return String(c.name).trim().toLowerCase() === wanted;
+    });
+  }
+  function importJobFromHash() {
+    var payload = decodeHashPayload("import-job");
+    if (!payload) return false;
+    var date = new Date(payload.appointmentDate);
+    var clientName = String(payload.clientName || "").trim().slice(0, 120);
+    if (!clientName || isNaN(date.getTime())) {
+      window.alert("BookedUp: that job link was not valid, nothing was added.");
+      return true;
+    }
+    var amount = Number(payload.amount);
+    var client = findClientByName(clientName);
+    var label = clientName + " on " + date.toLocaleString() +
+      (isFinite(amount) && amount > 0 ? " - $" + amount.toFixed(2) : "");
+    if (!client) {
+      if (!window.confirm("BookedUp: no client named \"" + clientName + "\".\nCreate that client and add this job?\n" + label)) return true;
+      client = createClient({
+        userId: currentUserId(), name: clientName,
+        address: String(payload.address || "").slice(0, 300),
+        phone: String(payload.phone || "").slice(0, 40),
+        email: String(payload.email || "").slice(0, 120),
+        defaultRate: isFinite(amount) && amount > 0 ? amount.toFixed(2) : "150.00",
+        notes: "", roundtripMiles: null, travelNotes: null,
+      });
+    }
+    var marker = payload.id ? "[muse-job:" + String(payload.id).slice(0, 64) + "]" : "";
+    var dup = getAppointmentsByUserId(currentUserId()).some(function (a) {
+      return (marker && String(a.serviceNotes || "").indexOf(marker) >= 0) ||
+        (Number(a.clientId) === Number(client.id) &&
+         new Date(a.appointmentDate).getTime() === date.getTime());
+    });
+    var ask = dup
+      ? "BookedUp: this job looks already logged:\n" + label + "\n\nAdd it again anyway?"
+      : "BookedUp: add this job?\n" + label;
+    if (!window.confirm(ask)) return true;
+    var statuses = ["pending", "completed", "cancelled"];
+    createAppointment({
+      userId: currentUserId(), clientId: client.id, appointmentDate: date,
+      durationHours: String(payload.durationHours || "3.0").slice(0, 10),
+      amount: isFinite(amount) && amount > 0 ? amount.toFixed(2) : String(client.defaultRate || "150.00"),
+      status: statuses.indexOf(payload.status) >= 0 ? payload.status : "pending",
+      paymentStatus: payload.paymentStatus === "paid" ? "paid" : "unpaid",
+      serviceNotes: [payload.notes ? String(payload.notes).slice(0, 500) : "", marker].filter(Boolean).join(" "),
+    });
+    stripHash();
+    window.alert("BookedUp: job added - " + label);
+    return true;
+  }
+  function importClientFromHash() {
+    var payload = decodeHashPayload("import-client");
+    if (!payload) return false;
+    var name = String(payload.name || "").trim().slice(0, 120);
+    if (!name) {
+      window.alert("BookedUp: that client link was not valid, nothing was added.");
+      return true;
+    }
+    var existing = findClientByName(name);
+    var label = name + (payload.address ? " - " + String(payload.address).slice(0, 120) : "");
+    var ask = existing
+      ? "BookedUp: a client named \"" + name + "\" already exists. Add another anyway?"
+      : "BookedUp: add this client?\n" + label;
+    if (!window.confirm(ask)) return true;
+    var rate = Number(payload.defaultRate);
+    createClient({
+      userId: currentUserId(), name: name,
+      address: String(payload.address || "").slice(0, 300),
+      phone: String(payload.phone || "").slice(0, 40),
+      email: String(payload.email || "").slice(0, 120),
+      defaultRate: isFinite(rate) && rate > 0 ? rate.toFixed(2) : "150.00",
+      notes: payload.notes ? String(payload.notes).slice(0, 500) : "",
+      roundtripMiles: null, travelNotes: null,
+    });
+    stripHash();
+    window.alert("BookedUp: client added - " + label);
+    return true;
+  }
+  function moneyText(v) { return "$" + Number(v || 0).toFixed(2); }
+  function buildExportText(payload) {
+    var type = payload.type;
+    var lines = [];
+    if (type === "income") {
+      var s = getIncomeSummaryByUserId(currentUserId());
+      lines.push("BookedUp income summary (" + new Date().toLocaleDateString() + ")");
+      lines.push("This week: earned " + moneyText(s.weekEarnings) + ", expenses " + moneyText(s.weekExpenses));
+      lines.push("This month: earned " + moneyText(s.monthEarnings) + ", expenses " + moneyText(s.monthExpenses));
+      lines.push("This year: earned " + moneyText(s.yearEarnings) + ", expenses " + moneyText(s.yearExpenses));
+      lines.push("All time: earned " + moneyText(s.totalEarnings) + ", expenses " + moneyText(s.totalExpenses) + ", net " + moneyText(s.netProfit));
+      lines.push("Unpaid balance: " + moneyText(s.unpaidBalance));
+    } else if (type === "clients") {
+      var query = String(payload.query || "").trim().toLowerCase();
+      var clients = getClientsByUserId(currentUserId()).filter(function (c) {
+        return !query || String(c.name).toLowerCase().indexOf(query) >= 0;
+      });
+      lines.push(query ? "BookedUp clients matching \"" + payload.query + "\":" : "BookedUp clients (" + clients.length + "):");
+      if (!clients.length) lines.push("(none found)");
+      clients.slice(0, 50).forEach(function (c) {
+        lines.push("- " + c.name +
+          (c.address ? " | " + c.address : "") +
+          (c.phone ? " | " + c.phone : "") +
+          (c.email ? " | " + c.email : "") +
+          " | rate " + moneyText(c.defaultRate));
+      });
+    } else {
+      var days = Math.min(Math.max(Number(payload.days) || 14, 1), 90);
+      var start = new Date(); start.setHours(0, 0, 0, 0);
+      var end = new Date(start); end.setDate(end.getDate() + days);
+      var jobs = getAppointmentsByUserId(currentUserId())
+        .filter(function (a) {
+          var d = new Date(a.appointmentDate);
+          return d >= start && d < end && a.status !== "cancelled";
+        })
+        .sort(function (a, b) { return new Date(a.appointmentDate) - new Date(b.appointmentDate); });
+      lines.push("BookedUp schedule, next " + days + " days (" + jobs.length + " jobs):");
+      if (!jobs.length) lines.push("(no jobs scheduled)");
+      jobs.slice(0, 50).forEach(function (a) {
+        lines.push("- " + new Date(a.appointmentDate).toLocaleString() + " | " +
+          (a.clientName || "Client") + " | " + moneyText(a.amount) +
+          " | " + a.status + "/" + a.paymentStatus);
+      });
+    }
+    return lines.join("\n");
+  }
+  function exportFromHash() {
+    var payload = decodeHashPayload("export");
+    if (!payload) return false;
+    var text = buildExportText(payload);
+    stripHash();
+    var overlay = document.createElement("div");
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:100000;background:rgba(20,30,22,.72);display:flex;align-items:center;justify-content:center;padding:16px;");
+    var box = document.createElement("div");
+    box.setAttribute("style", "background:#fff;color:#1c2a1e;border-radius:12px;max-width:560px;width:100%;padding:16px;font:14px/1.5 system-ui,-apple-system,sans-serif;");
+    var title = document.createElement("div");
+    title.textContent = "Send this back to Muse";
+    title.setAttribute("style", "font-weight:700;font-size:16px;margin-bottom:8px;");
+    var pre = document.createElement("pre");
+    pre.textContent = text;
+    pre.setAttribute("style", "white-space:pre-wrap;word-break:break-word;background:#f2f5f0;border-radius:8px;padding:10px;max-height:50vh;overflow:auto;margin:0 0 12px;");
+    var row = document.createElement("div");
+    row.setAttribute("style", "display:flex;gap:8px;flex-wrap:wrap;");
+    function makeButton(label, handler) {
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = label;
+      b.setAttribute("style", "background:#2a3e2f;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui,sans-serif;cursor:pointer;");
+      b.addEventListener("click", handler);
+      return b;
+    }
+    var copyBtn = makeButton("Copy", function () {
+      function done() { copyBtn.textContent = "Copied - paste it in the chat"; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { window.prompt("Copy this text:", text); });
+      } else {
+        window.prompt("Copy this text:", text);
+      }
+    });
+    row.appendChild(copyBtn);
+    if (navigator.share) {
+      row.appendChild(makeButton("Share", function () {
+        navigator.share({ title: "BookedUp", text: text }).catch(function () {});
+      }));
+    }
+    var closeBtn = makeButton("Close", function () { overlay.remove(); });
+    closeBtn.setAttribute("style", "background:#e4eae0;color:#2a3e2f;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui,sans-serif;cursor:pointer;");
+    row.appendChild(closeBtn);
+    box.appendChild(title); box.appendChild(pre); box.appendChild(row);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    return true;
+  }
+  function handleClaudeHash() {
+    try {
+      if (importJobFromHash()) return;
+      if (importClientFromHash()) return;
+      if (exportFromHash()) return;
+    } catch (e) {
+      try { window.alert("BookedUp: could not read that Muse link, nothing was changed."); } catch (_) {}
+      return;
+    }
+    importExpenseFromHash();
+  }
+
   // ------------------------------------------------------------ fetch
   var originalFetch =
     typeof window.fetch === "function"
@@ -590,7 +798,9 @@
   // desktop server auto-provisions it on the first request.
   try {
     ensureUser(loadData());
-    importExpenseFromHash();
+    // Export panel needs document.body; run after DOM is ready.
+    if (document.body) handleClaudeHash();
+    else document.addEventListener("DOMContentLoaded", handleClaudeHash);
   } catch (e) {
     /* storage unavailable (private mode): app still renders, saves fail loudly */
   }
