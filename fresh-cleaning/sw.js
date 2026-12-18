@@ -8,7 +8,7 @@
 // a new deploy reaches the user on the next visit; everything else is
 // cache-first with network fallback. /api/ paths are never handled here:
 // the app's API is served in-page by local-api.js and must not be cached.
-const CACHE = "bookedup-v6";
+const CACHE = "bookedup-v7";
 const SCOPE = "/stadium-slugger-cage/fresh-cleaning";
 const APP_SHELL = [
   `${SCOPE}/`,

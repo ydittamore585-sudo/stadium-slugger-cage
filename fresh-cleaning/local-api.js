@@ -184,7 +184,9 @@
     var anchorIsMonthEnd = anchorDay === new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
     for (var i = 0; i < count; i++) {
       dates.push(new Date(current));
-      if (frequency === "biweekly") {
+      if (frequency === "weekly") {
+        current.setDate(current.getDate() + 7);
+      } else if (frequency === "biweekly") {
         current.setDate(current.getDate() + 14);
       } else {
         current.setDate(1);
@@ -805,7 +807,12 @@
     if (!payload) return false;
     var isCalendar = payload.type === "calendar";
     var cal = isCalendar ? buildIcsText(payload) : null;
-    var text = isCalendar ? cal.text : buildExportText(payload);
+    var tax = payload.type === "tax" ? buildTaxExport(payload.year) : null;
+    var text = isCalendar ? cal.text
+      : tax ? tax.summary
+      : payload.type === "unpaid" ? buildUnpaidText()
+      : payload.type === "mileage" ? buildMileageText(payload.year ? Number(payload.year) : null)
+      : buildExportText(payload);
     stripHash();
     var overlay = document.createElement("div");
     overlay.setAttribute("style", "position:fixed;inset:0;z-index:100000;background:rgba(20,30,22,.72);display:flex;align-items:center;justify-content:center;padding:16px;");
@@ -836,6 +843,11 @@
         window.prompt("Copy this text:", text);
       }
     });
+    if (tax) {
+      row.appendChild(makeButton("Download tax CSV", function () {
+        downloadText("bookedup-tax-" + tax.year + ".csv", tax.csv, "text/csv");
+      }));
+    }
     if (isCalendar) {
       row.appendChild(makeButton("Download .ics for Google Calendar", function () {
         var blob = new Blob([text], { type: "text/calendar" });
@@ -860,8 +872,436 @@
     document.body.appendChild(overlay);
     return true;
   }
+  // --------------------------------- tools: TV, mileage, unpaid, tax,
+  // recurring, before/after photos (build 20261218.5)
+  // Everything stays on-device. Photos live in their OWN localStorage key
+  // so they can never corrupt or bloat the main records key; if photo
+  // storage fills up, jobs/clients/expenses are untouched.
+  var PHOTOS_KEY = "bookedup.photos.v1";
+  var PHOTO_MAX_COUNT = 24;
+  function loadPhotos() {
+    try {
+      var rows = JSON.parse(localStorage.getItem(PHOTOS_KEY) || "[]");
+      return Array.isArray(rows) ? rows : [];
+    } catch (e) { return []; }
+  }
+  function savePhotos(rows) {
+    localStorage.setItem(PHOTOS_KEY, JSON.stringify(rows));
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function dayLabel(d) {
+    return new Date(d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  }
+  function timeLabel(d) {
+    return new Date(d).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  function unpaidJobs() {
+    var todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
+    return getAppointmentsByUserId(currentUserId())
+      .filter(function (a) {
+        return a.paymentStatus === "unpaid" && a.status !== "cancelled" &&
+          new Date(a.appointmentDate) <= todayEnd;
+      })
+      .sort(function (a, b) { return new Date(a.appointmentDate) - new Date(b.appointmentDate); });
+  }
+  function buildUnpaidText() {
+    var jobs = unpaidJobs();
+    var total = jobs.reduce(function (s, a) { return s + Number(a.amount || 0); }, 0);
+    var lines = ["BookedUp unpaid jobs (" + jobs.length + ", total " + moneyText(total) + "):"];
+    if (!jobs.length) lines.push("(nothing unpaid - all caught up)");
+    jobs.forEach(function (a) {
+      var days = Math.max(0, Math.floor((Date.now() - new Date(a.appointmentDate)) / 86400000));
+      lines.push("- " + (a.clientName || "Client") + " | " + dayLabel(a.appointmentDate) +
+        " | " + moneyText(a.amount) + " | " + days + " day(s) old" +
+        (a.status === "pending" ? " | not marked completed" : ""));
+      lines.push("  Reminder: Hi " + (a.clientName || "there") + ", friendly reminder about the " +
+        moneyText(a.amount) + " balance for your job on " + dayLabel(a.appointmentDate) +
+        ". Thanks! - BookedUp");
+    });
+    return lines.join("\n");
+  }
+  function mileageRows(year) {
+    return getExpensesByUserId(currentUserId()).filter(function (e) {
+      return e.category === "mileage" &&
+        (!year || new Date(e.expenseDate).getFullYear() === year);
+    });
+  }
+  function buildMileageText(year) {
+    var rows = mileageRows(year);
+    var miles = rows.reduce(function (s, e) { return s + Number(e.miles || 0); }, 0);
+    var total = rows.reduce(function (s, e) { return s + Number(e.amount || 0); }, 0);
+    var lines = ["BookedUp mileage" + (year ? " " + year : "") + ": " +
+      miles.toFixed(1) + " miles, " + moneyText(total) + " (" + rows.length + " trips)"];
+    rows.slice(0, 50).forEach(function (e) {
+      lines.push("- " + dayLabel(e.expenseDate) + " | " + Number(e.miles || 0).toFixed(1) +
+        " mi @ " + moneyText(e.ratePerMile) + "/mi | " + moneyText(e.amount) +
+        (e.title ? " | " + e.title : ""));
+    });
+    return lines.join("\n");
+  }
+  function csvCell(v) {
+    var s = String(v == null ? "" : v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function buildTaxExport(year) {
+    year = Number(year) || new Date().getFullYear();
+    var jobs = getAppointmentsByUserId(currentUserId())
+      .filter(function (a) { return new Date(a.appointmentDate).getFullYear() === year && a.status !== "cancelled"; })
+      .sort(function (a, b) { return new Date(a.appointmentDate) - new Date(b.appointmentDate); });
+    var expenses = getExpensesByUserId(currentUserId())
+      .filter(function (e) { return new Date(e.expenseDate).getFullYear() === year; })
+      .sort(function (a, b) { return new Date(a.expenseDate) - new Date(b.expenseDate); });
+    var earned = jobs.filter(function (a) { return a.status === "completed"; })
+      .reduce(function (s, a) { return s + Number(a.amount || 0); }, 0);
+    var paid = jobs.filter(function (a) { return a.paymentStatus === "paid"; })
+      .reduce(function (s, a) { return s + Number(a.amount || 0); }, 0);
+    var expTotal = expenses.reduce(function (s, e) { return s + Number(e.amount || 0); }, 0);
+    var cats = {};
+    expenses.forEach(function (e) { cats[e.category] = (cats[e.category] || 0) + Number(e.amount || 0); });
+    var miles = mileageRows(year).reduce(function (s, e) { return s + Number(e.miles || 0); }, 0);
+    var summary = [
+      "BookedUp tax summary " + year,
+      "Completed jobs: " + jobs.filter(function (a) { return a.status === "completed"; }).length +
+        ", earned " + moneyText(earned) + ", marked paid " + moneyText(paid),
+      "Expenses: " + moneyText(expTotal) + " (" +
+        Object.keys(cats).map(function (c) { return c + " " + moneyText(cats[c]); }).join(", ") + ")",
+      "Mileage: " + miles.toFixed(1) + " miles",
+      "Net (earned - expenses): " + moneyText(earned - expTotal),
+      "Note: mileage expense rows are included in expenses; do not deduct both the standard mileage amount and fuel for the same trips. Not tax advice.",
+    ].join("\n");
+    var rows = [["type", "date", "client_or_title", "category_or_status", "payment", "miles", "rate_per_mile", "amount"]];
+    jobs.forEach(function (a) {
+      rows.push(["job", new Date(a.appointmentDate).toISOString().slice(0, 10), a.clientName || "",
+        a.status, a.paymentStatus, "", "", Number(a.amount || 0).toFixed(2)]);
+    });
+    expenses.forEach(function (e) {
+      rows.push(["expense", new Date(e.expenseDate).toISOString().slice(0, 10), e.title || "",
+        e.category, "", e.miles != null ? e.miles : "", e.ratePerMile != null ? e.ratePerMile : "",
+        Number(e.amount || 0).toFixed(2)]);
+    });
+    return { summary: summary, csv: rows.map(function (r) { return r.map(csvCell).join(","); }).join("\r\n"), year: year };
+  }
+  function logMileage(miles, date, title, rate) {
+    var user = ensureUser(loadData());
+    var rateNum = Number(rate) > 0 ? Number(rate) : Number(user.defaultMileageRate) || 0.7;
+    var amount = Math.round(miles * rateNum * 100) / 100;
+    createExpense({
+      userId: currentUserId(), category: "mileage",
+      title: String(title || "Mileage").slice(0, 120),
+      amount: amount.toFixed(2), miles: String(miles), ratePerMile: rateNum.toFixed(3),
+      expenseDate: date, notes: "", receiptUrl: null,
+    });
+    return amount;
+  }
+  function importMileageFromHash() {
+    var payload = decodeHashPayload("import-mileage");
+    if (!payload) return false;
+    var miles = Number(payload.miles);
+    var date = payload.date ? new Date(payload.date + "T12:00:00") : new Date();
+    if (!isFinite(miles) || miles <= 0 || isNaN(date.getTime())) {
+      window.alert("BookedUp: that mileage link was not valid, nothing was added.");
+      return true;
+    }
+    var user = ensureUser(loadData());
+    var rate = Number(payload.rate) > 0 ? Number(payload.rate) : Number(user.defaultMileageRate) || 0.7;
+    var label = miles + " miles on " + date.toLocaleDateString() + " @ " +
+      moneyText(rate) + "/mi = " + moneyText(miles * rate) +
+      (payload.title ? " (" + String(payload.title).slice(0, 80) + ")" : "");
+    if (!window.confirm("BookedUp: log this mileage?\n" + label)) return true;
+    logMileage(miles, date, payload.title, rate);
+    stripHash();
+    window.alert("BookedUp: mileage logged - " + label);
+    return true;
+  }
+  function importRecurringFromHash() {
+    var payload = decodeHashPayload("import-recurring");
+    if (!payload) return false;
+    var clientName = String(payload.clientName || "").trim().slice(0, 120);
+    var start = new Date(payload.startDate);
+    var freq = ["weekly", "biweekly", "monthly"].indexOf(payload.frequency) >= 0 ? payload.frequency : "biweekly";
+    var count = Math.min(Math.max(Number(payload.count) || 6, 1), 52);
+    if (!clientName || isNaN(start.getTime())) {
+      window.alert("BookedUp: that recurring link was not valid, nothing was added.");
+      return true;
+    }
+    var amount = Number(payload.amount);
+    var label = count + " " + freq + " jobs for " + clientName + " starting " +
+      start.toLocaleString() + (isFinite(amount) && amount > 0 ? " - " + moneyText(amount) + " each" : "");
+    if (!window.confirm("BookedUp: add these recurring jobs?\n" + label)) return true;
+    var client = findClientByName(clientName);
+    if (!client) {
+      client = createClient({
+        userId: currentUserId(), name: clientName,
+        address: String(payload.address || "").slice(0, 300),
+        phone: String(payload.phone || "").slice(0, 40), email: "",
+        defaultRate: isFinite(amount) && amount > 0 ? amount.toFixed(2) : "150.00",
+        notes: "", roundtripMiles: null, travelNotes: null,
+      });
+    }
+    var result = createRecurring(currentUserId(), {
+      clientId: client.id, startDate: start, frequency: freq, count: count,
+      durationHours: String(payload.durationHours || "3.0"),
+      amount: isFinite(amount) && amount > 0 ? amount.toFixed(2) : String(client.defaultRate || "150.00"),
+      serviceNotes: payload.notes ? String(payload.notes).slice(0, 500) : null,
+    });
+    stripHash();
+    window.alert("BookedUp: " + result.count + " recurring job(s) added" +
+      (result.skippedDuplicates ? ", " + result.skippedDuplicates + " already there (skipped)" : "") + ".");
+    return true;
+  }
+  // TV / cast view: full-screen big-type week calendar. Open the #tv link
+  // in a TV browser, or cast this tab/screen to the TV. Read-only.
+  function showTvView() {
+    stripHash();
+    var overlay = document.createElement("div");
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:100001;background:#10241a;color:#f4f8f2;font:20px/1.45 system-ui,-apple-system,sans-serif;overflow:auto;padding:3vh 4vw;box-sizing:border-box;");
+    function render() {
+      var start = new Date(); start.setHours(0, 0, 0, 0);
+      var days = [];
+      for (var i = 0; i < 7; i++) {
+        var d = new Date(start); d.setDate(d.getDate() + i); days.push(d);
+      }
+      var jobs = getAppointmentsByUserId(currentUserId())
+        .filter(function (a) { return a.status !== "cancelled"; });
+      var html = '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap">' +
+        '<div style="font-size:42px;font-weight:800">BookedUp</div>' +
+        '<div style="opacity:.85">' + esc(new Date().toLocaleString()) + "</div></div>";
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:18px">';
+      days.forEach(function (d, i) {
+        var dayJobs = jobs.filter(function (a) {
+          return new Date(a.appointmentDate).toDateString() === d.toDateString();
+        }).sort(function (a, b) { return new Date(a.appointmentDate) - new Date(b.appointmentDate); });
+        html += '<div style="background:' + (i === 0 ? "#1d4630" : "#183527") +
+          ';border-radius:14px;padding:14px;min-height:150px">' +
+          '<div style="font-weight:800;font-size:22px">' + (i === 0 ? "Today" : esc(dayLabel(d))) + "</div>";
+        if (!dayJobs.length) html += '<div style="opacity:.6;margin-top:8px">No jobs</div>';
+        dayJobs.forEach(function (a) {
+          html += '<div style="margin-top:10px"><b>' + esc(timeLabel(a.appointmentDate)) + "</b> " +
+            esc(a.clientName || "Job") +
+            (a.paymentStatus === "paid" ? ' <span style="color:#8fe3a8">paid</span>' : "") +
+            (a.clientAddress ? '<div style="opacity:.75;font-size:16px">' + esc(a.clientAddress) + "</div>" : "") +
+            "</div>";
+        });
+        html += "</div>";
+      });
+      html += "</div>";
+      var unpaid = unpaidJobs();
+      if (unpaid.length) {
+        var total = unpaid.reduce(function (s, a) { return s + Number(a.amount || 0); }, 0);
+        html += '<div style="margin-top:18px;font-size:22px">Unpaid: <b>' + moneyText(total) +
+          "</b> across " + unpaid.length + " job(s)</div>";
+      }
+      html += '<button id="bu-tv-close" style="margin-top:22px;background:#2a3e2f;color:#fff;border:0;border-radius:10px;padding:12px 22px;font:600 18px system-ui;cursor:pointer">Close TV view</button>';
+      overlay.innerHTML = html;
+      var close = overlay.querySelector("#bu-tv-close");
+      if (close) close.addEventListener("click", function () { clearInterval(timer); overlay.remove(); });
+    }
+    render();
+    var timer = setInterval(render, 60000);
+    document.body.appendChild(overlay);
+    return true;
+  }
+  function downloadText(filename, text, type) {
+    var blob = new Blob([text], { type: type || "text/plain" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+  }
+  // Tools panel: one spot for TV view, mileage, unpaid, tax, recurring,
+  // and before/after photos. Opened by the floating Tools button or #tools.
+  function showTools(prefill) {
+    prefill = prefill || {};
+    var existing = document.getElementById("bu-tools");
+    if (existing) existing.remove();
+    var user = ensureUser(loadData());
+    var overlay = document.createElement("div");
+    overlay.id = "bu-tools";
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:100000;background:rgba(20,30,22,.72);display:flex;align-items:flex-start;justify-content:center;padding:14px;overflow:auto;box-sizing:border-box;");
+    var btn = "background:#2a3e2f;color:#fff;border:0;border-radius:8px;padding:10px 14px;font:600 14px system-ui;cursor:pointer;margin:0 6px 8px 0";
+    var inp = "width:100%;box-sizing:border-box;padding:9px;border:1px solid #c9d4c4;border-radius:8px;margin:4px 0 10px;font:14px system-ui";
+    var photos = loadPhotos();
+    var photoHtml = photos.length ? photos.map(function (p, i) {
+      return '<div style="display:inline-block;margin:0 8px 10px 0;text-align:center;vertical-align:top">' +
+        '<img src="' + p.dataUrl + '" alt="" style="width:130px;height:100px;object-fit:cover;border-radius:8px;display:block">' +
+        '<div style="font-size:12px;max-width:130px">' + esc(p.label) + " - " + esc(p.client || "") +
+        "<br>" + esc(dayLabel(p.date)) + '</div>' +
+        '<button data-del-photo="' + i + '" style="background:#e4eae0;border:0;border-radius:6px;padding:4px 10px;cursor:pointer">Delete</button></div>';
+    }).join("") : "<div>No photos yet. Add a before and an after for a job.</div>";
+    overlay.innerHTML =
+      '<div style="background:#fff;color:#1c2a1e;border-radius:12px;max-width:600px;width:100%;padding:16px;font:14px/1.5 system-ui,-apple-system,sans-serif;box-sizing:border-box">' +
+      '<div style="font-weight:800;font-size:18px;margin-bottom:10px">BookedUp Tools</div>' +
+      '<button id="bu-tv" style="' + btn + '">TV / cast calendar</button>' +
+      '<button id="bu-unpaid" style="' + btn + '">Unpaid reminders</button>' +
+      '<button id="bu-tax" style="' + btn + '">Tax export (CSV)</button>' +
+      '<div style="opacity:.8;margin-bottom:14px">TV view: open it, then cast this screen/tab to the TV, or open BookedUp with #tv in the TV browser. Read-only, refreshes every minute.</div>' +
+      "<b>Log mileage</b>" +
+      '<input id="bu-mi-miles" type="number" step="0.1" min="0" placeholder="Miles" style="' + inp + '">' +
+      '<input id="bu-mi-title" type="text" placeholder="Trip / client (optional)" value="' + esc(prefill.client || "") + '" style="' + inp + '">' +
+      '<div>Rate: ' + moneyText(user.defaultMileageRate) + '/mi (change it in app settings)</div>' +
+      '<button id="bu-mi-save" style="' + btn + 'margin-top:8px">Save mileage</button>' +
+      '<div id="bu-mi-out" style="white-space:pre-wrap;background:#f2f5f0;border-radius:8px;padding:10px;margin:8px 0 14px">' + esc(buildMileageText(new Date().getFullYear())) + "</div>" +
+      "<b>Recurring jobs</b>" +
+      '<input id="bu-rec-client" type="text" placeholder="Client name" value="' + esc(prefill.client || "") + '" style="' + inp + '">' +
+      '<input id="bu-rec-date" type="datetime-local" style="' + inp + '">' +
+      '<select id="bu-rec-freq" style="' + inp + '"><option value="weekly">Weekly</option><option value="biweekly" selected>Every 2 weeks</option><option value="monthly">Monthly</option></select>' +
+      '<input id="bu-rec-count" type="number" min="1" max="52" value="6" style="' + inp + '">' +
+      '<input id="bu-rec-amount" type="number" step="0.01" min="0" placeholder="Amount each (optional)" style="' + inp + '">' +
+      '<button id="bu-rec-save" style="' + btn + '">Add recurring jobs</button>' +
+      '<div style="margin:14px 0 6px"><b>Before / after photos</b> (' + photos.length + "/" + PHOTO_MAX_COUNT +
+      ", stored on this device only, shrunk to save space)</div>" +
+      '<input id="bu-ph-client" type="text" placeholder="Client / job" value="' + esc(prefill.client || "") + '" style="' + inp + '">' +
+      '<select id="bu-ph-label" style="' + inp + '"><option value="Before"' +
+      (prefill.label === "Before" ? " selected" : "") + '>Before</option><option value="After"' +
+      (prefill.label === "After" ? " selected" : "") + ">After</option></select>" +
+      '<input id="bu-ph-file" type="file" accept="image/*" style="margin:4px 0 10px">' +
+      '<div id="bu-ph-gallery">' + photoHtml + "</div>" +
+      '<button id="bu-close" style="background:#e4eae0;color:#2a3e2f;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui;cursor:pointer;margin-top:10px">Close</button>' +
+      "</div>";
+    document.body.appendChild(overlay);
+    function on(id, fn) { var el = overlay.querySelector(id); if (el) el.addEventListener("click", fn); }
+    on("#bu-close", function () { overlay.remove(); });
+    on("#bu-tv", function () { overlay.remove(); showTvView(); });
+    on("#bu-unpaid", function () {
+      overlay.remove();
+      showTextPanel("Unpaid reminders", buildUnpaidText());
+    });
+    on("#bu-tax", function () {
+      var t = buildTaxExport(new Date().getFullYear());
+      downloadText("bookedup-tax-" + t.year + ".csv", t.csv, "text/csv");
+      overlay.remove();
+      showTextPanel("Tax summary " + t.year + " (CSV downloaded)", t.summary);
+    });
+    on("#bu-mi-save", function () {
+      var miles = Number(overlay.querySelector("#bu-mi-miles").value);
+      if (!isFinite(miles) || miles <= 0) { window.alert("Enter the miles first."); return; }
+      var amount = logMileage(miles, new Date(), overlay.querySelector("#bu-mi-title").value.trim() || "Mileage");
+      overlay.querySelector("#bu-mi-out").textContent =
+        "Logged " + miles + " mi = " + moneyText(amount) + "\n" + buildMileageText(new Date().getFullYear());
+      overlay.querySelector("#bu-mi-miles").value = "";
+    });
+    on("#bu-rec-save", function () {
+      var name = overlay.querySelector("#bu-rec-client").value.trim();
+      var when = overlay.querySelector("#bu-rec-date").value;
+      if (!name || !when) { window.alert("Client name and first date/time are required."); return; }
+      var client = findClientByName(name);
+      var amount = Number(overlay.querySelector("#bu-rec-amount").value);
+      if (!client) {
+        if (!window.confirm('No client named "' + name + '". Create them and add the jobs?')) return;
+        client = createClient({
+          userId: currentUserId(), name: name.slice(0, 120), address: "", phone: "", email: "",
+          defaultRate: isFinite(amount) && amount > 0 ? amount.toFixed(2) : "150.00",
+          notes: "", roundtripMiles: null, travelNotes: null,
+        });
+      }
+      var result = createRecurring(currentUserId(), {
+        clientId: client.id, startDate: new Date(when),
+        frequency: overlay.querySelector("#bu-rec-freq").value,
+        count: Math.min(Math.max(Number(overlay.querySelector("#bu-rec-count").value) || 6, 1), 52),
+        durationHours: "3.0",
+        amount: isFinite(amount) && amount > 0 ? amount.toFixed(2) : String(client.defaultRate || "150.00"),
+        serviceNotes: null,
+      });
+      window.alert(result.count + " recurring job(s) added" +
+        (result.skippedDuplicates ? ", " + result.skippedDuplicates + " already there (skipped)" : "") + ".");
+      overlay.remove();
+    });
+    overlay.querySelectorAll("[data-del-photo]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var rows = loadPhotos();
+        rows.splice(Number(b.getAttribute("data-del-photo")), 1);
+        savePhotos(rows);
+        showTools(prefill);
+      });
+    });
+    var fileInput = overlay.querySelector("#bu-ph-file");
+    if (fileInput) fileInput.addEventListener("change", function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      var rows = loadPhotos();
+      if (rows.length >= PHOTO_MAX_COUNT) {
+        window.alert("Photo limit reached (" + PHOTO_MAX_COUNT + "). Delete old photos first - phone storage is limited.");
+        return;
+      }
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        rows.push({
+          label: overlay.querySelector("#bu-ph-label").value,
+          client: overlay.querySelector("#bu-ph-client").value.trim().slice(0, 120),
+          date: new Date().toISOString(),
+          dataUrl: canvas.toDataURL("image/jpeg", 0.7),
+        });
+        try {
+          savePhotos(rows);
+        } catch (e) {
+          window.alert("Could not save that photo - device storage is full. Delete old photos or receipts. Your jobs and records were not touched.");
+          return;
+        }
+        showTools(prefill);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); window.alert("That file could not be read as a photo."); };
+      img.src = url;
+    });
+    return true;
+  }
+  function showTextPanel(title, text, download) {
+    var overlay = document.createElement("div");
+    overlay.setAttribute("style", "position:fixed;inset:0;z-index:100000;background:rgba(20,30,22,.72);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;");
+    overlay.innerHTML =
+      '<div style="background:#fff;color:#1c2a1e;border-radius:12px;max-width:560px;width:100%;padding:16px;font:14px/1.5 system-ui;box-sizing:border-box">' +
+      '<div style="font-weight:700;font-size:16px;margin-bottom:8px">' + esc(title) + "</div>" +
+      '<pre style="white-space:pre-wrap;word-break:break-word;background:#f2f5f0;border-radius:8px;padding:10px;max-height:50vh;overflow:auto;margin:0 0 12px">' + esc(text) + "</pre>" +
+      '<button id="bu-tp-copy" style="background:#2a3e2f;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui;cursor:pointer;margin-right:8px">Copy</button>' +
+      (download ? '<button id="bu-tp-dl" style="background:#2a3e2f;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui;cursor:pointer;margin-right:8px">Download</button>' : "") +
+      '<button id="bu-tp-close" style="background:#e4eae0;color:#2a3e2f;border:0;border-radius:8px;padding:10px 16px;font:600 14px system-ui;cursor:pointer">Close</button></div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector("#bu-tp-copy").addEventListener("click", function (ev) {
+      var done = function () { ev.target.textContent = "Copied - paste it in the chat"; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { window.prompt("Copy this text:", text); });
+      } else window.prompt("Copy this text:", text);
+    });
+    if (download) overlay.querySelector("#bu-tp-dl").addEventListener("click", function () {
+      downloadText(download.filename, download.text, download.type);
+    });
+    overlay.querySelector("#bu-tp-close").addEventListener("click", function () { overlay.remove(); });
+  }
+  function addToolsButton() {
+    if (!document.body || document.getElementById("bu-tools-btn")) return;
+    var b = document.createElement("button");
+    b.id = "bu-tools-btn";
+    b.type = "button";
+    b.textContent = "Tools";
+    b.setAttribute("style", "position:fixed;right:12px;bottom:64px;z-index:99999;background:#2a3e2f;color:#fff;border:0;border-radius:999px;padding:10px 18px;font:700 14px system-ui;box-shadow:0 2px 10px rgba(0,0,0,.35);cursor:pointer");
+    b.addEventListener("click", function () { showTools(); });
+    document.body.appendChild(b);
+  }
+
   function handleClaudeHash() {
     try {
+      var hash = String(window.location.hash || "");
+      if (hash === "#tv") { showTvView(); return; }
+      if (hash === "#tools") { stripHash(); showTools(); return; }
+      var photoPayload = decodeHashPayload("photo");
+      if (photoPayload) {
+        stripHash();
+        showTools({ client: photoPayload.client || "", label: photoPayload.label || "Before" });
+        return;
+      }
+      if (importMileageFromHash()) return;
+      if (importRecurringFromHash()) return;
       if (importJobsFromHash()) return;
       if (importJobFromHash()) return;
       if (importClientFromHash()) return;
@@ -912,8 +1352,8 @@
   try {
     ensureUser(loadData());
     // Export panel needs document.body; run after DOM is ready.
-    if (document.body) handleClaudeHash();
-    else document.addEventListener("DOMContentLoaded", handleClaudeHash);
+    if (document.body) { addToolsButton(); handleClaudeHash(); }
+    else document.addEventListener("DOMContentLoaded", function () { addToolsButton(); handleClaudeHash(); });
   } catch (e) {
     /* storage unavailable (private mode): app still renders, saves fail loudly */
   }
