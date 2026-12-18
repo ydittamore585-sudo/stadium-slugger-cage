@@ -702,17 +702,119 @@
     }
     return lines.join("\n");
   }
+  // ------------------------------------------- calendar sync (ICS)
+  // Export: #export={type:"calendar",days} -> panel with Download .ics
+  // (import that file into Google Calendar) + Copy. UIDs are stable per
+  // job id, so re-importing updates rather than duplicating in most
+  // calendar apps. Import: #import-jobs=<base64url {v:1,jobs:[...]}>
+  // batch version of import-job (e.g. events Muse read from Google
+  // Calendar or an .ics file); one confirm, dedupe by marker/client+time.
+  function icsEscape(s) {
+    return String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;")
+      .replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  }
+  function icsDate(d) {
+    return new Date(d).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  }
+  function buildIcsText(payload) {
+    var days = Math.min(Math.max(Number(payload.days) || 90, 1), 365);
+    var start = new Date(); start.setHours(0, 0, 0, 0);
+    var end = new Date(start); end.setDate(end.getDate() + days);
+    var jobs = getAppointmentsByUserId(currentUserId())
+      .filter(function (a) {
+        var d = new Date(a.appointmentDate);
+        return d >= start && d < end && a.status !== "cancelled";
+      })
+      .sort(function (a, b) { return new Date(a.appointmentDate) - new Date(b.appointmentDate); });
+    var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BookedUp//Muse Connector//EN", "CALSCALE:GREGORIAN"];
+    jobs.forEach(function (a) {
+      var s = new Date(a.appointmentDate);
+      var hours = Number(a.durationHours) > 0 ? Number(a.durationHours) : 3;
+      var e = new Date(s.getTime() + hours * 3600000);
+      var notes = String(a.serviceNotes || "").replace(/\[muse-[^\]]+\]/g, "").trim();
+      lines.push("BEGIN:VEVENT");
+      lines.push("UID:bookedup-job-" + a.id + "@muddycreekdevelopments.com");
+      lines.push("DTSTAMP:" + icsDate(new Date()));
+      lines.push("DTSTART:" + icsDate(s));
+      lines.push("DTEND:" + icsDate(e));
+      lines.push("SUMMARY:" + icsEscape("BookedUp: " + (a.clientName || "Job")));
+      if (a.clientAddress) lines.push("LOCATION:" + icsEscape(a.clientAddress));
+      lines.push("DESCRIPTION:" + icsEscape(
+        moneyText(a.amount) + " | " + a.status + "/" + a.paymentStatus + (notes ? " | " + notes : "")));
+      lines.push("END:VEVENT");
+    });
+    lines.push("END:VCALENDAR");
+    return { text: lines.join("\r\n"), count: jobs.length, days: days };
+  }
+  function importJobsFromHash() {
+    var payload = decodeHashPayload("import-jobs");
+    if (!payload) return false;
+    var jobs = Array.isArray(payload.jobs) ? payload.jobs.slice(0, 50) : [];
+    var valid = jobs.filter(function (j) {
+      return j && String(j.clientName || "").trim() && !isNaN(new Date(j.appointmentDate).getTime());
+    });
+    if (!valid.length) {
+      window.alert("BookedUp: that calendar link had no valid jobs, nothing was added.");
+      return true;
+    }
+    var preview = valid.slice(0, 10).map(function (j) {
+      return "- " + new Date(j.appointmentDate).toLocaleString() + " | " + String(j.clientName).slice(0, 60);
+    }).join("\n");
+    if (!window.confirm("BookedUp: add " + valid.length + " job(s) from calendar?\n" + preview +
+        (valid.length > 10 ? "\n...and " + (valid.length - 10) + " more" : ""))) return true;
+    var added = 0, skipped = 0;
+    valid.forEach(function (j) {
+      var clientName = String(j.clientName).trim().slice(0, 120);
+      var date = new Date(j.appointmentDate);
+      var amount = Number(j.amount);
+      var client = findClientByName(clientName);
+      if (!client) {
+        client = createClient({
+          userId: currentUserId(), name: clientName,
+          address: String(j.address || "").slice(0, 300),
+          phone: String(j.phone || "").slice(0, 40),
+          email: String(j.email || "").slice(0, 120),
+          defaultRate: isFinite(amount) && amount > 0 ? amount.toFixed(2) : "150.00",
+          notes: "", roundtripMiles: null, travelNotes: null,
+        });
+      }
+      var marker = j.id ? "[muse-job:" + String(j.id).slice(0, 64) + "]" : "";
+      var dup = getAppointmentsByUserId(currentUserId()).some(function (a) {
+        return (marker && String(a.serviceNotes || "").indexOf(marker) >= 0) ||
+          (Number(a.clientId) === Number(client.id) &&
+           new Date(a.appointmentDate).getTime() === date.getTime());
+      });
+      if (dup) { skipped++; return; }
+      var statuses = ["pending", "completed", "cancelled"];
+      createAppointment({
+        userId: currentUserId(), clientId: client.id, appointmentDate: date,
+        durationHours: String(j.durationHours || "3.0").slice(0, 10),
+        amount: isFinite(amount) && amount > 0 ? amount.toFixed(2) : String(client.defaultRate || "150.00"),
+        status: statuses.indexOf(j.status) >= 0 ? j.status : "pending",
+        paymentStatus: j.paymentStatus === "paid" ? "paid" : "unpaid",
+        serviceNotes: [j.notes ? String(j.notes).slice(0, 500) : "", marker].filter(Boolean).join(" "),
+      });
+      added++;
+    });
+    stripHash();
+    window.alert("BookedUp: " + added + " job(s) added" + (skipped ? ", " + skipped + " already there (skipped)" : "") + ".");
+    return true;
+  }
   function exportFromHash() {
     var payload = decodeHashPayload("export");
     if (!payload) return false;
-    var text = buildExportText(payload);
+    var isCalendar = payload.type === "calendar";
+    var cal = isCalendar ? buildIcsText(payload) : null;
+    var text = isCalendar ? cal.text : buildExportText(payload);
     stripHash();
     var overlay = document.createElement("div");
     overlay.setAttribute("style", "position:fixed;inset:0;z-index:100000;background:rgba(20,30,22,.72);display:flex;align-items:center;justify-content:center;padding:16px;");
     var box = document.createElement("div");
     box.setAttribute("style", "background:#fff;color:#1c2a1e;border-radius:12px;max-width:560px;width:100%;padding:16px;font:14px/1.5 system-ui,-apple-system,sans-serif;");
     var title = document.createElement("div");
-    title.textContent = "Send this back to Muse";
+    title.textContent = isCalendar
+      ? "BookedUp calendar file (" + cal.count + " jobs, next " + cal.days + " days)"
+      : "Send this back to Muse";
     title.setAttribute("style", "font-weight:700;font-size:16px;margin-bottom:8px;");
     var pre = document.createElement("pre");
     pre.textContent = text;
@@ -734,6 +836,16 @@
         window.prompt("Copy this text:", text);
       }
     });
+    if (isCalendar) {
+      row.appendChild(makeButton("Download .ics for Google Calendar", function () {
+        var blob = new Blob([text], { type: "text/calendar" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "bookedup-jobs.ics";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      }));
+    }
     row.appendChild(copyBtn);
     if (navigator.share) {
       row.appendChild(makeButton("Share", function () {
@@ -750,6 +862,7 @@
   }
   function handleClaudeHash() {
     try {
+      if (importJobsFromHash()) return;
       if (importJobFromHash()) return;
       if (importClientFromHash()) return;
       if (exportFromHash()) return;
