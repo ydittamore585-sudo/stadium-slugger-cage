@@ -1,4 +1,4 @@
-// Fresh Cleaning PWA service worker — offline-first app shell.
+// BookedUp PWA (formerly Fresh Cleaning; same scope so existing installs/data carry over) service worker — offline-first app shell.
 // All data lives on-device in localStorage (see local-api.js); this cache
 // only makes the app itself load without a network connection after the
 // first visit.
@@ -8,7 +8,7 @@
 // a new deploy reaches the user on the next visit; everything else is
 // cache-first with network fallback. /api/ paths are never handled here:
 // the app's API is served in-page by local-api.js and must not be cached.
-const CACHE = "fresh-cleaning-v1";
+const CACHE = "bookedup-v2";
 const SCOPE = "/stadium-slugger-cage/fresh-cleaning";
 const APP_SHELL = [
   `${SCOPE}/`,

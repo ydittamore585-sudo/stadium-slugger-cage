@@ -1,4 +1,6 @@
-/* Fresh Cleaning Service — web build local API.
+/* BookedUp (formerly Fresh Cleaning Service) — web build local API.
+ * LS_KEY and cleaning.* procedure names are intentionally unchanged
+ * so existing on-device records (Megan) keep loading after the rename.
  *
  * The desktop app runs a local Node server and the UI talks to it over
  * tRPC at /api/trpc (superjson transformer). This script replaces that
